@@ -11,6 +11,7 @@ class Law {
     int deferred = 0;
     Time until = 0, lastShot = 0, nextSurvey = 0, nextCall = 0, nextAssist = 0, resumeAt = 0;
     bool shotPending = false;
+    Time burst = 0;
     bool vehicleSession = false;
     Vector3 shotLocation{};
     Hash soundGroup = 0;
@@ -89,7 +90,8 @@ public:
         *this = {};
     }
 
-    void update(Ped player, Ped target, Actors& actors, Time sample, Time now, const Settings& s, bool fired) {
+    void update(Ped player, Ped target, Actors& actors, Time sample, Time now, const Settings& s, bool fired,
+                int (*draw)() = roll) {
         owner = player;
         const int wanted = PLAYER::GET_PLAYER_WANTED_LEVEL(player);
         if (previousWanted < 0) previousWanted = wanted;
@@ -98,6 +100,7 @@ public:
             return living(p) && (it == actors.end() || it->second.injury.canCall(s));
         };
         const bool newBurst = fired && (!lastShot || sample - lastShot > 400);
+        if (newBurst) burst = sample;
         if (fired) {
             lastShot = sample;
             shotPending = true;
@@ -126,7 +129,7 @@ public:
             if (recentShot) isolatedVictim = {};
             const auto car = vehicleSession ? PED::GET_VEHICLE_PED_IS_USING(player, FALSE) : Vehicle{};
             const uint64_t model = exists(car) ? modelOf(car) : 0;
-            bool civilian = false, listener = false, police = false;
+            bool civilian = false, heard = false, caller = false, police = false;
             if (threat || recentShot || model || guarding) {
                 for (auto& [p, a] : actors) {
                     if (sample - a.lastSeen > 600 || !living(p)) continue;
@@ -135,8 +138,14 @@ public:
                     if (model && a.police && identified && !a.injury.wake)
                         vehicles.see(model, p, now, s.delay);
                     if (!a.injury.canCall(s)) continue;
-                    if (shotPending && !identified && d2 <= s.hearing * s.hearing)
-                        listener = true;
+                    if (s.sounds && shotPending && !identified && d2 <= s.hearing * s.hearing) {
+                        heard = true;
+                        if (a.heardBurst != burst) {
+                            a.heardBurst = burst;
+                            a.reportsSound = draw() < 50;
+                        }
+                        caller |= a.reportsSound;
+                    }
                     if (a.police && (identified || (p == target && policeTarget))) {
                         police = true;
                         if (s.radio && (policeTarget || recentShot || robbery) &&
@@ -152,11 +161,11 @@ public:
                 investigateUntil = 0;
             } else if (now >= resumeAt && radio.pending()) {
                 defer(recentShot ? 3 : 1, now + 1400);
-            } else if (now >= resumeAt && (robbery || (recentShot && (s.witnesses || (s.sounds && listener))))) {
+            } else if (now >= resumeAt && (robbery || (recentShot && (s.witnesses || heard)))) {
                 if (robbery && !recentShot && !police) victim->second.isolated = true;
                 defer(0, now + (robbery ? 4500 : 1600));
             }
-            if (s.sounds && shotPending && listener && !civilian && !police && now >= nextCall) {
+            if (caller && !civilian && !police && now >= nextCall) {
                 alignas(16) uint64_t equipped[2]{};
                 WEAPON::GET_CURRENT_PED_WEAPON(player, reinterpret_cast<Any>(equipped), 0, FALSE);
                 soundGroup = WEAPON::GET_WEAPONTYPE_GROUP(static_cast<Hash>(equipped[0]));

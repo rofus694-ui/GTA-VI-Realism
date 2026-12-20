@@ -10,7 +10,16 @@ constexpr float original = 1.f / 30.f;
 float script = 1.f, effective = 1.f, step = original, rate = 1.f;
 bool lockWorld = false, rejectPlayer = false;
 int calls = 0, writes = 0;
-uint64_t command, args[2], result;
+uint64_t command, args[4], result;
+uint64_t coords[2]{};
+Vector3 location{};
+constexpr Ped user{10,11};
+bool onFoot = true;
+MoveSlot testSlot{1.f,0};
+struct FakeMotion {
+    uintptr_t image = 1;
+    MoveSlot* resolve(Ped p) const { assert(p == user); return &testSlot; }
+};
 unsigned int count = 0;
 
 float argument(unsigned int n) {
@@ -35,20 +44,46 @@ void verifyImage(const wchar_t* path) {
     assert(view != nullptr);
     const auto layout = Timing::locate(reinterpret_cast<uintptr_t>(view));
     assert(layout.minimum && *layout.minimum == original && *layout.script == 1.f);
+    assert(PlayerMotion::locate(reinterpret_cast<uintptr_t>(view)).image != 0);
     UnmapViewOfFile(view);
     CloseHandle(mapping);
     CloseHandle(file);
-    std::puts("Read-only verification of the game timer and both player native layouts passed.");
+    std::puts("Read-only verification of the game timer, player clock and movement layouts passed.");
 }
 }
 
 void nativeInit(uint64_t id) { command = id; count = 0; }
-void nativePush64(uint64_t value) { assert(count < 2); args[count++] = value; }
+void nativePush64(uint64_t value) { assert(count < 4); args[count++] = value; }
 void showNotification(const char*) {}
+void logLine(const char*) {}
 uint64_t* nativeCall() {
     ++calls;
     result = 0;
     switch (command) {
+        case 0x4C80A64DFE011982ull: result = onFoot; break;
+        case 0xD464F8E521B3E7B4ull: result = 1; break;
+        case 0xD3F03E97A81BA832ull:
+        case 0xE890D75D3AD79003ull:
+        case 0xA7E3A4AAB81B1688ull:
+        case 0xB68DFF497791C813ull:
+        case 0xFF5F4068312543A6ull:
+        case 0x0E3B205C046D5EFDull:
+        case 0xB74019DCAC1734B0ull:
+        case 0x0A8CF4A1EE838F2Eull:
+        case 0xED6A4B3D621CD89Cull:
+        case 0x0D0FF113D58B1E2Aull: break;
+        case 0x6C660BB25792A0F9ull:
+            std::memcpy(coords, &location, sizeof location);
+            return coords;
+        case 0x5AF5C62EF7A407F0ull:
+            assert(args[0] == user.a && args[1] == user.b);
+            testSlot.rate = argument(2);
+            testSlot.enabled = 1;
+            break;
+        case 0xA61F8F084BE6748Aull:
+            assert(args[0] == user.a && args[1] == user.b);
+            testSlot.enabled = 0;
+            break;
         case 0xAF7AB7A9697D509Full:
             assert(count == 1);
             ++writes;
@@ -74,6 +109,23 @@ uint64_t* nativeCall() {
 
 int wmain(int argc, wchar_t** argv) {
     if (argc > 1) verifyImage(argv[1]);
+    for (const float normal : {1.6f, 4.5f, 7.f}) {
+        for (const float factor : {slow, .25f, 1.f}) {
+            Pace pace{};
+            Vector3 position{};
+            for (int i = 0; i < 80; ++i) {
+                pace.observe(position, 1000 + i * 33ull, normal, playerRate);
+                assert(pace.rate >= 1.f && pace.rate <= playerRate);
+                position.x += .033f * normal * factor * pace.rate;
+            }
+            assert(std::abs(pace.speed - normal) < .02f);
+            assert(std::abs(factor * pace.rate - 1.f) < .02f);
+            pace.observe(position, 3700, normal, playerRate);
+            pace.observe(position, 3820, normal, playerRate);
+            assert(pace.rate == 1.f);
+        }
+    }
+    std::puts("Walking, running, sprinting, full-speed and stopped movement simulations passed.");
     Power power;
     power.connect(Timing::locate(0));
     power.toggle();
@@ -146,4 +198,25 @@ int wmain(int argc, wchar_t** argv) {
         restored(power);
     }
     std::puts("Superhero timing, gunfire passthrough, bounded calls, conflicts and cleanup passed.");
+    MovementControl<FakeMotion> movement;
+    auto walk = [&](uint64_t ms) {
+        movement.update(user, ms, playerRate);
+        location.x += .008f;
+        movement.update(user, ms + 100, playerRate);
+    };
+    walk(1000);
+    assert(testSlot.enabled && testSlot.rate > 1.f);
+    onFoot = false;
+    movement.update(user, 1230, playerRate);
+    assert(!testSlot.enabled && testSlot.rate == 1.f);
+    onFoot = true;
+    walk(1400);
+    assert(testSlot.enabled && testSlot.rate > 1.f);
+    movement.stop();
+    assert(!testSlot.enabled && testSlot.rate == 1.f);
+    testSlot = {1.1f, 1};
+    walk(1600);
+    movement.stop();
+    assert(testSlot.enabled && testSlot.rate == 1.1f);
+    std::puts("Local movement correction, vehicle handoff, F2 cleanup and existing overrides passed.");
 }

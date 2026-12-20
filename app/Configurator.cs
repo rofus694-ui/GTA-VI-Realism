@@ -83,7 +83,7 @@ internal sealed class Configurator
         field.Text = path;
         field.ToolTip = path;
         values.Clear();
-        status.Text = "Alpha 0.3   ·   Story Mode 1.0.2.1   ·   Close the game before applying changes.";
+        status.Text = "Alpha 0.4   ·   Story Mode 1.0.2.1   ·   Close the game before applying changes.";
         if (!Directory.Exists(folder)) status.Text = "Click Change folder to select your VODKA mods folder.";
         Run(delegate {
             if (File.Exists(At(Config))) {
@@ -202,7 +202,7 @@ internal sealed class Configurator
         if (scrollToTop) ((ScrollViewer)window.FindName("Scroll")).ScrollToTop();
         if (tab == 0) {
             Toggle("Witnesses","Isolated robberies","A lone victim flees without calling the police.");
-            Toggle("Sounds","Anonymous gunshots","Witnesses who only hear a shot report the location.");
+            Toggle("Sounds","Anonymous gunshots","Each person who only hears a burst has a 50% chance to report the location.");
             Range("Hearing","Hearing range","",10,120,5,65," m",values["Sounds"] == 1);
             Toggle("Radio","Police radio delay","Officers need time to call for backup.");
             Toggle("Cars","Vehicle identification","Officers must finish reporting your car for police to remember it.");
@@ -210,9 +210,9 @@ internal sealed class Configurator
                 values["Radio"] == 1 || values["Cars"] == 1);
             Toggle("Intervene","Police intervention","Officers can respond when an NPC attacks you first.",false);
         } else if (tab == 1) {
-            Toggle("Intimidation","Close-range surrender","Applies to civilians, gangs and police on foot.");
+            Toggle("Intimidation","Surrender at gunpoint","After a knockout, aim at a survivor to stop them fleeing. Lower your gun to let them go.");
             bool enabled = values["Intimidation"] == 1;
-            Range("DistanceCm","Aiming distance","",50,500,25,100,"",enabled);
+            Range("DistanceCm","Close range","Applies to NPCs who haven’t been knocked out.",50,500,25,100,"",enabled);
             Range("Alone","Resistance · 1–3 people","Chance an armed person resists when threatened.",0,100,5,10,"%",enabled);
             Range("Group","Resistance · 4 or more","Each armed person gets one chance per encounter.",0,100,5,50,"%",enabled);
         } else if (tab == 2) {
@@ -228,7 +228,7 @@ internal sealed class Configurator
         } else {
             Toggle("Superhero","Enable Superhero hotkey","Starts off in game. Press the key once to activate and again to resume.");
             Hotkey(values["Superhero"] == 1);
-            Row("Slow motion","NPCs react to punches and gunshots in slow motion. You move normally on foot.",
+            Row("Slow motion","NPC reactions slow down. Your walking, running and sprinting speeds adjust automatically.",
                 new TextBlock {Text="5% world speed",Foreground=BrushOf("#FFBEA4")});
             Row("Gunfire","Use your usual controls. The game handles shots, ammo and impacts.",
                 new TextBlock {Text="Standard",Foreground=BrushOf("#FFBEA4")});

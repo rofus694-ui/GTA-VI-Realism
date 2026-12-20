@@ -84,6 +84,7 @@ void update(Ped player, Time sample, Time now) {
         toggleRequested = false;
         power.toggle();
     } else power.update();
+    if (power.enabled()) power.onFoot(player, sample);
     if (!s.usesActors()) return;
     const bool nativeShot = (s.injuries || s.lawEnabled()) && PED::IS_PED_SHOOTING(player) != FALSE;
     if (s.injuries && nativeShot) {
@@ -92,6 +93,7 @@ void update(Ped player, Time sample, Time now) {
     }
     const Ped target = targetPed();
     if (target.valid()) observe(target, sample);
+    const bool aimed = s.intimidation && actors.contains(target) && living(target) && WEAPON::IS_PED_ARMED(player, 6);
     if (sample >= nextNearby && (s.injuries || s.lawEnabled() || target.valid())) {
         std::array<Ped,512> list{};
         const auto count = nearby(player, list);
@@ -102,7 +104,7 @@ void update(Ped player, Time sample, Time now) {
     }
     for (auto& [p, a] : actors) {
         if (sample - a.lastSeen > 650 && !a.injury.wake && !a.injury.bleedUntil) continue;
-        if (a.yielded && sample - a.lastAim > 3500) a.yielded = false;
+        if (a.yielded && !a.threatened && sample - a.lastAim > 3500) a.yielded = false;
         if (!s.injuries && !a.isolated) continue;
         if (p != target && sample < a.nextHealthCheck && !a.postKnockoutHealth &&
             !(a.injury.bleedUntil && now >= a.injury.bleedUntil)) continue;
@@ -113,7 +115,8 @@ void update(Ped player, Time sample, Time now) {
             TASK::TASK_FLEE_PED(p, player, 0, 0);
         if (!s.injuries) continue;
         const bool bleeding = a.injury.bleedUntil != 0;
-        if (a.injury.hurt() && living(p)) updateInjury(player, p, a, now, s);
+        if ((a.injury.hurt() || a.recovered) && living(p))
+            updateInjury(player, p, a, now, s, aimed && p == target);
         if (bleeding) continue;
         const auto hp = ENTITY::GET_ENTITY_HEALTH(p);
         if (hp < a.health && a.health > 0 && !a.injury.wake &&
@@ -130,7 +133,7 @@ void update(Ped player, Time sample, Time now) {
             a.health = ENTITY::GET_ENTITY_HEALTH(p);
         } else a.health = hp;
     }
-    if (s.intimidation && actors.contains(target) && living(target) && WEAPON::IS_PED_ARMED(player, 6)) {
+    if (aimed && !actors.at(target).recovered) {
         const float meters = s.distanceCm / 100.f;
         if (distance2(pos(player), pos(target)) <= meters * meters)
             confront(player, target, actors.at(target), actors, sample, now, s);
@@ -144,7 +147,7 @@ void update(Ped player, Time sample, Time now) {
             if (sample - a.lastSeen <= 650 && a.health > 0) return false;
             if (!exists(entry.first)) return true;
             if (ENTITY::IS_ENTITY_DEAD(entry.first)) return a.health <= 0 || sample - a.lastSeen > 650;
-            return !a.injury.hurt() && !a.yielded && !a.isolated && sample - a.lastSeen > 15000;
+            return !a.recovered && !a.injury.hurt() && !a.yielded && !a.isolated && sample - a.lastSeen > 15000;
         });
         nextCleanup = sample + 1500;
     }
@@ -152,7 +155,7 @@ void update(Ped player, Time sample, Time now) {
 
 void run() {
     if (!settings.enabled()) {
-        logLine("GTA VI Realism 0.3: all features off. Script stopped before gameplay checks.");
+        logLine("GTA VI Realism 0.4: all features off. Script stopped before gameplay checks.");
         return;
     }
     if (getGameVersion() != 1794606036 || !nativeExists(0x8173B594DC070A03ull) ||
@@ -163,10 +166,16 @@ void run() {
     if (settings.injuries && settings.shotgun && !limbs::connect(reinterpret_cast<uintptr_t>(getGameBase())))
         logLine("GTA VI Realism: unsupported limb effect layout. Shotgun effects disabled.");
     if (settings.superhero && nativeExists(0xAF7AB7A9697D509Full) &&
-        nativeExists(0x3D2CC1941DB023F0ull) && nativeExists(0xB916583434FD0762ull))
-        power.connect(hero::Timing::locate(reinterpret_cast<uintptr_t>(getGameBase())));
+        nativeExists(0x3D2CC1941DB023F0ull) && nativeExists(0xB916583434FD0762ull)) {
+        const auto image = reinterpret_cast<uintptr_t>(getGameBase());
+        const auto timing = hero::Timing::locate(image);
+        const auto motion = timing.minimum && nativeExists(0x5AF5C62EF7A407F0ull) &&
+            nativeExists(0xA61F8F084BE6748Aull) ? hero::PlayerMotion::locate(image) : hero::PlayerMotion{};
+        if (!motion.image) logLine("GTA VI Realism: unsupported player movement layout.");
+        power.connect(timing, motion);
+    }
     if (settings.superhero) keyboardHandlerRegister(onKey);
-    showNotification("GTA VI Realism 0.3  /  Made By Rofus");
+    showNotification("GTA VI Realism 0.4  /  Made By Rofus");
     uint32_t previous = 0;
     Time now = 1;
     for (;;) {

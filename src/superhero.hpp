@@ -1,5 +1,6 @@
 #pragma once
 #include "natives.h"
+#include "movement.hpp"
 #include <atomic>
 #include <cstring>
 
@@ -50,6 +51,7 @@ struct Timing {
 
 class Power {
     Timing clock{};
+    Movement movement;
     float savedStep = 0.f;
     bool active = false;
     bool ownsPlayer = false;
@@ -73,15 +75,21 @@ class Power {
     }
 
 public:
-    void connect(Timing timing) {
+    void connect(Timing timing, PlayerMotion motion = {}) {
         stop();
         clock = timing;
+        movement.motion = timing.minimum ? motion : PlayerMotion{};
     }
     bool enabled() const { return active; }
+    void onFoot(Ped player, uint64_t sample) {
+        if (active && ownsWorld && ownsPlayer && *clock.effective == slow)
+            movement.update(player, sample, playerRate);
+    }
 
     void stop() {
         if (!active) return;
         active = false;
+        movement.stop();
         if (ownsPlayer && localRate() == playerRate) localRate(1.f);
         if (ownsWorld && *clock.script == slow) MISC::SET_TIME_SCALE(1.f);
         if (savedStep != 0.f) clock.replaceStep(fineStep, savedStep);

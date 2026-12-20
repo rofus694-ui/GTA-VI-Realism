@@ -31,6 +31,8 @@ void keyboardHandlerRegister(KeyboardHandler) { assert(hotkeyOnly); }
 void keyboardHandlerUnregister(KeyboardHandler) {}
 void showNotification(const char*) { assert(hotkeyOnly); }
 void logLine(const char* line) {
+    // The hotkey-only mock intentionally supplies no mapped game image.
+    if (hotkeyOnly && std::strstr(line, "unsupported player movement layout")) return;
     assert(std::strstr(line, "all features off"));
     ++stops;
 }

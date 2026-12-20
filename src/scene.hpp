@@ -77,6 +77,9 @@ struct Actor {
     Time lastSeen = 0, lastAim = 0, nextSurrender = 0, nextFlee = 0, nextHealthCheck = 0;
     bool yielded = false, blockedWeapons = false, slowed = false;
     bool isolated = false;
+    bool recovered = false, threatened = false;
+    Time heardBurst = 0;
+    bool reportsSound = false;
     Time nextGasp = 0;
     uint64_t removed = 0;
     int postKnockoutHealth = 0;
@@ -167,6 +170,8 @@ inline void wound(Ped player, Ped p, Actor& a, int hp, const Settings& s, Time n
     a.injury.mark(hit, critical, now, s.unconscious);
     if (s.pain && nativeExists(0xFC75A31343651E99ull)) AUDIO::PLAY_PAIN(p, 1, 1.f, FALSE, FALSE);
     if (a.injury.wake) {
+        a.yielded = a.threatened = false;
+        a.lastAim = a.nextSurrender = 0;
         a.postKnockoutHealth = hp;
         TASK::TASK_KNOCKED_OUT(p, 0, FALSE);
     } else {
@@ -174,7 +179,7 @@ inline void wound(Ped player, Ped p, Actor& a, int hp, const Settings& s, Time n
     }
 }
 
-inline void updateInjury(Ped player, Ped p, Actor& a, Time now, const Settings& s) {
+inline void updateInjury(Ped player, Ped p, Actor& a, Time now, const Settings& s, bool aimed) {
     auto& injury = a.injury;
     if (injury.bleedUntil) {
         const int current = ENTITY::GET_ENTITY_HEALTH(p);
@@ -199,8 +204,10 @@ inline void updateInjury(Ped player, Ped p, Actor& a, Time now, const Settings& 
     if (injury.awaken(now)) {
         TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
         if (s.pain && nativeExists(0xFC75A31343651E99ull)) AUDIO::PLAY_PAIN(p, 1, 1.f, FALSE, FALSE);
+        a.recovered = true;
+        a.yielded = a.threatened = false;
+        a.lastAim = a.nextSurrender = 0;
         a.nextFlee = now;
-        if (!injury.hurt()) TASK::TASK_FLEE_PED(p, player, 0, 0);
     }
     if (injury.wake) return;
     if (injury.arm && s.arms) {
@@ -215,7 +222,25 @@ inline void updateInjury(Ped player, Ped p, Actor& a, Time now, const Settings& 
         PED::SET_PED_MOVE_RATE_OVERRIDE(p, injury.legs() == 2 ? 0.18f : 0.55f);
         a.slowed = true;
     }
-    if (now >= a.nextFlee && !a.yielded && (injury.legs() || injury.arm)) {
+    // Let an aimed weapon interrupt flight after a knockout. A renewed
+    // threat never rerolls the ordinary group's resistance chance.
+    if (a.recovered && s.intimidation && aimed && PED::IS_PED_ON_FOOT(p)) {
+        if (!a.threatened || now >= a.nextSurrender) {
+            if (!a.threatened && PED::IS_PED_FLEEING(p)) TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
+            unarm(p);
+            if (injury.arm || injury.legs() == 2) TASK::TASK_COWER(p, 1500, player, 0);
+            else TASK::TASK_HANDS_UP(p, 1500, player, -1, 0);
+            a.nextSurrender = now + 1100;
+        }
+        a.yielded = a.threatened = true;
+        return;
+    }
+    if (a.threatened) {
+        a.threatened = a.yielded = false;
+        a.nextFlee = now;
+        a.nextSurrender = 0;
+    }
+    if (now >= a.nextFlee && !a.yielded && (injury.legs() || injury.arm || a.recovered)) {
         if (!PED::IS_PED_FLEEING(p) && PED::IS_PED_ON_FOOT(p))
             TASK::TASK_FLEE_PED(p, player, 0, 0);
         a.nextFlee = now + 4500;
@@ -224,7 +249,7 @@ inline void updateInjury(Ped player, Ped p, Actor& a, Time now, const Settings& 
 
 inline void confront(Ped player, Ped p, Actor& a, const Actors& actors,
                      Time sample, Time now, const Settings& s) {
-    if (a.injury.wake || a.injury.bleedUntil || !PED::IS_PED_ON_FOOT(p)) return;
+    if (a.recovered || a.injury.wake || a.injury.bleedUntil || !PED::IS_PED_ON_FOOT(p)) return;
     if (!a.lastAim || sample - a.lastAim > 3500) {
         int members = 1;
         const Entity group = PED::GET_PED_GROUP_INDEX(p);
