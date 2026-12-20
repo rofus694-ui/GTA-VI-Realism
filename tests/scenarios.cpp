@@ -1,0 +1,89 @@
+#include "../src/law.hpp"
+#include <cassert>
+#include <cstdio>
+
+namespace {
+constexpr Ped player{1,1}, civilian{2,2}, first{3,3}, second{4,4};
+uint64_t current = 0, args[16]{}, result[8]{};
+int next = 0, wanted = 0, alerts = 0, clears = 0, inquiries = 0;
+bool disabled = false, seesPlayer[5]{}, dead[5]{};
+}
+
+void nativeInit(uint64_t id) { current = id; next = 0; }
+void nativePush64(uint64_t value) { args[next++] = value; }
+uint64_t* nativeCall() {
+    std::fill(std::begin(result), std::end(result), 0);
+    switch (current) {
+        case 0xD1F0E9882BD42914ull: result[0] = args[0] != 0; break;
+        case 0x18AFB44582A4E077ull: result[0] = dead[args[0]]; break;
+        case 0x6C660BB25792A0F9ull: break;
+        case 0xF5C1568E3496F097ull: result[0] = 1; break;
+        case 0xF6740262543ACD06ull: result[0] = wanted; break;
+        case 0xD2DC5E5303200848ull: result[0] = seesPlayer[args[0]]; break;
+        case 0xC6E004E4798B2EC7ull: disabled = args[2] != 0; break;
+        case 0x6D738559B1B46693ull: wanted = 0; ++clears; break;
+        case 0x88C97E5E37D82C5Full: wanted = static_cast<int>(args[2]); ++alerts; break;
+        case 0x9959D871B7A60E03ull: break;
+        case 0x4C80A64DFE011982ull: result[0] = 1; break;
+        case 0x8705C177A43BB734ull: ++inquiries; break;
+        case 0x465FE2ABC5781BB4ull:
+            *reinterpret_cast<uint64_t*>(args[2]) = 0x63701876;
+            result[0] = 1;
+            break;
+        case 0xAE6600DA1235EB35ull: result[0] = realism::tag("group_pistol"); break;
+        default: std::printf("Unexpected native %llx\n",current); std::abort();
+    }
+    return result;
+}
+
+int main() {
+    realism::Law law;
+    realism::Actors nearby;
+    realism::Settings settings;
+    settings.cars = false;
+    auto tick = [&](int time, Ped target, bool shot) {
+        for (auto& [p, a] : nearby) a.lastSeen = time;
+        law.update(player, target, nearby, time, settings, shot);
+    };
+    nearby[civilian] = {};
+    seesPlayer[2] = true;
+    tick(1, civilian, false);
+    assert(disabled);
+    tick(201, {}, false);
+    assert(disabled && !alerts);
+    tick(5000, {}, false);
+    assert(!disabled && !wanted);
+    law.reset();
+    nearby[first].police = true;
+    nearby[second].police = true;
+    seesPlayer[3] = seesPlayer[4] = true;
+    tick(5100, first, true);
+    assert(!disabled);
+    nearby.erase(civilian);
+    tick(5300, first, true);
+    assert(disabled);
+    dead[3] = dead[4] = true;
+    tick(5400, {}, false);
+    tick(10500, {}, false);
+    assert(!wanted && !disabled && !alerts);
+    law.reset();
+    dead[3] = dead[4] = false;
+    tick(11000, first, true);
+    dead[3] = true;
+    tick(15999, {}, false);
+    assert(!wanted && disabled);
+    tick(16000, {}, false);
+    assert(wanted == 3 && !disabled && alerts == 1);
+    law.reset();
+    tick(18000, second, true);
+    tick(23000, second, false);
+    assert(wanted == 3 && !disabled && !clears);
+    law.reset();
+    wanted = 0;
+    seesPlayer[4] = false;
+    tick(24000, {}, true);
+    assert(inquiries == 1 && disabled);
+    tick(26500, {}, false);
+    assert(!wanted && !disabled);
+    std::puts("Isolated hold-up, visual witnesses, anonymous shots, interrupted radio and existing chase passed.");
+}
