@@ -2,7 +2,7 @@
 
 <sub>Made By Rofus</sub>
 
-**[Download GTA VI Realism for Windows](https://github.com/rofus694-ui/GTA-VI-Realism/raw/main/download/GTA-VI-Realism.zip)** · Alpha 0.4 · Story Mode free roam
+**[Download GTA VI Realism for Windows](https://github.com/rofus694-ui/GTA-VI-Realism/raw/main/download/GTA-VI-Realism.zip)** · Alpha 0.5 · Story Mode free roam
 
 GTA VI Realism changes how nearby witnesses, officers and injured NPCs react. Use the Windows configurator to choose features and tune the timing and probabilities.
 
@@ -12,7 +12,7 @@ This alpha targets **Xbox Series 1.0.2.1 in VODKA on Windows x64**. The build, i
 
 1. Close the game and extract the [download ZIP](https://github.com/rofus694-ui/GTA-VI-Realism/raw/main/download/GTA-VI-Realism.zip).
 2. Open **RealismConfigurator.exe**. Check the detected folder against **VODKA → Mods → Open folder**. Use **Change folder** if needed.
-3. Pick your settings and click **Install mod**. For an existing installation, use **Save changes** in the new configurator to update. Start Story Mode and look for the GTA VI Realism 0.4 notification.
+3. Pick your settings and click **Install mod**. For an existing installation, use **Save changes** in the new configurator to update. Start Story Mode and look for the GTA VI Realism 0.5 notification.
 
 The app installs `GTAVIRealism.asi` and `GTAVIRealism.ini`. It includes ViceHook 0.10.1 and keeps an existing copy if present. If you also use Simple Menu, switch off No Cops and Dumber Cops while testing reports.
 
@@ -22,9 +22,29 @@ To check a recurring hitch, click **Disable all**, then **Save changes** and sta
 
 ![Windows configurator showing the Superhero controls](configurator.png)
 
+## Store robbery questions
+
+Turn on **Police & witnesses → Store robbery questions**. During a search following an indoor hold-up, holster your weapon, stay on foot within 35 m of the scene and let an officer approach. Watch for **Did you see anyone run away?** You have up to 10 game seconds to answer.
+
+- Press **←** or **→** to send the officer toward your character's left or right. Face the direction you want before you answer. An available partner can follow.
+- The prompt needs an officer on foot with a clear view within 14 m. It expires if you leave, draw a weapon, fire again or the officers engage you. The reply never clears your stars.
+- This is a subtitled simulation. The plugin checks for an indoor civilian held at gunpoint, an active wanted level and signs of identification or combat. It cannot verify the star color, the exact store event or the cameras. Another indoor hold-up may also qualify. The game's police AI and navigation can override the directions.
+
+## Injury reactions
+
+All times use the game clock. Slow motion stretches them in real time. The plugin reacts on the first available gameplay frame at or after each deadline.
+
+| Situation | Reaction |
+| --- | --- |
+| Light hit | About 2.5 seconds on the ground, then an injured walk. Repeated hits worsen the gait. Each hit from the fourth onward has a 35% chance to start a 12-second bleed-out. |
+| Critical hit | Five seconds of panic and pain cries, then a blackout lasting 30 seconds by default. Nearby NPCs get a short warning subtitle. The headshot survival setting still uses an immediate blackout. |
+| Legs and feet | One injured side keeps the previous limp. With both sides hurt, the mod keeps requesting the game's ground injury state and stops giving standing escape commands. NPCs may crawl or writhe in place. |
+| Hands and arms | Injuries persist after waking. An NPC tries to support an injured arm or hold both against their chest. The mod also restricts weapons and calls and interrupts climbs, vaults and ladder use. |
+| Neck | On a detected player neck shot, the plugin tries to reverse an instant death, temporarily protects the NPC from further damage and sets a single five-second deadline. It requests a neck-holding pose, plays pain cries and adds a synthesized gasp within 12 m. **Pain sounds** controls both effects. The gasp uses Windows audio. |
+
 ## Superhero
 
-Press **F2** in free roam to slow the world to **5% speed**. NPC animations and physics, including reactions to punches and gunshots, follow the game clock. Version 0.4 measures the distance you cover in real time and adjusts your character's ground movement while walking, running or sprinting. The correction takes a few steps to settle. Jumping, climbing, swimming and riding in vehicles are outside its scope.
+Press **F2** in free roam to slow the world to **5% speed**. NPC animations and physics, including reactions to punches and gunshots, follow the game clock. The plugin measures the distance you cover in real time and adjusts your character's ground movement while walking, running or sprinting. The correction takes a few steps to settle. Jumping, climbing, swimming and riding in vehicles are outside its scope.
 
 Use your usual fire button, including holding it for automatic weapons. The game handles firing, ammunition, projectiles and impacts. Some weapon cooldowns, paired melee animations and reloads may still follow world time. For a speed check, run straight on open ground for a few seconds. Look for the Superhero movement reading in `mods\ViceHook.log`.
 
@@ -44,17 +64,15 @@ The plugin skips nearby NPC checks when no feature needs them. With only Superhe
 | Vehicle identification | During a chase, if every observing officer dies before reporting, the mod attempts to remove that model from the vehicle description. A completed report protects the model for that chase. |
 | Intimidation | Aim within 1 m of a pedestrian, including a cop. Armed NPCs have a 10% chance to keep their normal combat response, rising to 50% in detected groups of four or more. Each encounter rolls once. |
 | After a knockout | With injuries and intimidation on, aim directly at a recovered NPC on foot to make them raise their hands or cower. This works beyond the usual close range. Lower your gun and they can flee with the same injuries. |
-| Persistent injuries | A detected head hit has a 70% fatality target. Survivors and critical limb injuries get a 30-second knockout. Waking retains limb injuries for the life of the tracked NPC. |
+| Persistent injuries | A detected head hit has a 70% fatality target. Survivors get a 30-second knockout. Critical limb injuries add a five-second warning first. Waking retains limb injuries for the life of the tracked NPC. |
 | Shotgun limb loss | Player shotgun hits request the game's own limb effect for the struck section of an arm or leg. The build and game routines are checked before use. |
-| Neck wounds | Recognized player gunshots to the neck trigger distress and a 10-second health drain. The reaction uses pain sounds and ducking to approximate choking. Other damage may end it sooner. |
-| Leg and arm reactions | One injured leg slows movement. Two slow it further. An arm injury restricts weapon switching and calls. NPCs can still flee and cry out. |
 | Police intervention | Off by default. An officer who sees an NPC attack you first can engage the attacker when you have no wanted level. |
 
 ## Alpha limits
 
 - The game exposes nearby characters and line of sight. The mod infers a robbery from close armed targeting and simulates reporting with temporary wanted suppression. Native dispatch, late phone calls, scripted crimes and bystanders outside the nearby list can override this. Anonymous reports direct an existing patrol when available.
 - Vehicle sightings use estimated sight lines and the vehicle model. The game can keep multiple records or rebuild them. Identification from before the plugin started may be indistinguishable from a new sighting.
-- Injury detection samples health changes and bone tags. Health loss and knockout state approximate yellow damage zones. Instant kills may be irreversible. Injured movement uses speed and posture changes. Exact hopping and crawling animations are still experimental goals. Switching characters or reloading the plugin resets tracked NPCs.
+- Injury detection samples health changes and bone tags. Health loss and knockout state approximate white and yellow markers. Several hits in one sample can merge. Some instant kills are irreversible, especially before the mod sees the NPC. The game can override hand poses and ground movement. A climb can start before the mod interrupts it. Switching characters or reloading the plugin resets tracked NPCs.
 
 ## Build and test
 
@@ -67,6 +85,8 @@ To check the timer layout against a local copy of the supported build, run `buil
 ## Credits
 
 The cached mission check uses the controller and runner layout documented in [ViceHook's story flow source](https://github.com/0x000NULL/vicehook/blob/01ab183/src/flow.cpp).
+
+Ground reactions use the injury controls documented in [OverkillVI](https://github.com/WinterMeat/OverkillVI/blob/main/overkill_core.hpp). Arm poses use inverse kinematics with [the SET_IK_TARGET interface](https://gta6.gg/natives/0x903113263CD8863E/) and experimental [arm indices](https://cfxnatives.dev/natives/SET_IK_TARGET). The warning and interview lines are subtitles without recorded dialogue.
 
 The shotgun integration uses game interface research published by [bbc-mods](https://github.com/fxceless/bbc-mods/blob/7bd9aadd38333dccaf5fc6fa9d39ff86602fc47a/mods/chainsaw/src/rva.rs#L1911) and [OverkillVI](https://github.com/WinterMeat/OverkillVI). [OverkillVI's timer notes](https://github.com/WinterMeat/OverkillVI/blob/main/overkill_core.hpp) informed the minimum time step check. [QuicksilverVI](https://github.com/ApolloVulpez/QuicksilverVI) inspired the 5% speed target.
 

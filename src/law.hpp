@@ -1,6 +1,7 @@
 #pragma once
 #include "scene.hpp"
 #include "vehicle.hpp"
+#include "interview.hpp"
 
 namespace realism {
 class Law {
@@ -85,6 +86,7 @@ class Law {
     }
 
 public:
+    Interview interview;
     void reset() {
         release();
         *this = {};
@@ -172,6 +174,9 @@ public:
                 investigateUntil = now + 12000;
                 nextCall = now + 7000;
             }
+            if (s.interviews)
+                interview.survey(player, actors, origin, sample, now, threat && !policeTarget, police,
+                                 recentShot, guarding, wanted, previousWanted);
             shotPending = false;
             if (s.sounds && (!wanted || guarding)) patrol(actors, sample, now);
             if (s.intervene && !fired) assist(actors, sample, now, wanted);

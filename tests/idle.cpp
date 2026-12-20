@@ -15,10 +15,39 @@ constexpr uintptr_t types = 0x10000000;
 uintptr_t addr(void* p) { return reinterpret_cast<uintptr_t>(p); }
 }
 
-void nativeInit(uint64_t) { ++natives; }
-void nativePush64(uint64_t) {}
+namespace {
+uint64_t current = 0, args[20]{};
+int arg = 0, hp = 90;
+bool damageable = true, targeting = true;
+constexpr Ped user{101,101}, victim{202,202};
+}
+void nativeInit(uint64_t id) { ++natives; current = id; arg = 0; }
+void nativePush64(uint64_t v) { args[arg++] = v; }
 uint64_t* nativeCall() {
     static uint64_t empty[16]{};
+    std::fill(std::begin(empty), std::end(empty), 0);
+    switch (current) {
+        case 0xD225B15A307E896Eull: case 0x566D8862467FF9E2ull:
+        case 0xD1F0E9882BD42914ull: empty[0] = 1; break;
+        case 0x158C3F087DC97878ull: empty[0] = hp; break;
+        case 0x18AFB44582A4E077ull: empty[0] = hp == 0; break;
+        case 0x147B8D736C3749B2ull: empty[0] = user.a; empty[1] = user.b; break;
+        case 0x4D2D23A6E9001BD5ull: empty[0] = 0x63701876; break;
+        case 0xA30CCB4C6C838EE9ull: empty[0] = 1; break;
+        case 0x42615B6328A69F09ull:
+            *reinterpret_cast<uint64_t*>(args[2]) = realism::tag("skel_neck0");
+            empty[0] = 1;
+            break;
+        case 0x742054EA53D89812ull: hp = static_cast<int>(args[2]); break;
+        case 0x0D0FFA028A20618Cull: empty[0] = damageable; break;
+        case 0x46F179E0F2F92ADDull: damageable = args[2] != 0; break;
+        case 0xF47CF152597E83EEull:
+            if (targeting) {
+                *reinterpret_cast<Entity*>(args[1]) = victim;
+                empty[0] = 1;
+            }
+            break;
+    }
     return empty;
 }
 BOOL nativeExists(uint64_t) { assert(hotkeyOnly); return TRUE; }
@@ -29,6 +58,8 @@ void scriptUnregister(HMODULE) {}
 void unloadHandlerRegister(HMODULE, void (*)()) {}
 void keyboardHandlerRegister(KeyboardHandler) { assert(hotkeyOnly); }
 void keyboardHandlerUnregister(KeyboardHandler) {}
+void drawText(const char*, float, float, float, uint32_t, int) { ++natives; }
+void drawRect(float, float, float, float, uint32_t) { ++natives; }
 void showNotification(const char*) { assert(hotkeyOnly); }
 void logLine(const char* line) {
     // The hotkey-only mock intentionally supplies no mapped game image.
@@ -54,7 +85,7 @@ int wmain(int argc, wchar_t** argv) {
         realism::readSettings(argv[1]);
     } else {
         // Child settings can remain checked under a disabled parent.
-        s.witnesses = s.sounds = s.radio = s.cars = s.intervene = false;
+        s.interviews = s.witnesses = s.sounds = s.radio = s.cars = s.intervene = false;
         s.intimidation = s.injuries = s.superhero = false;
     }
     assert(!s.enabled());
@@ -99,4 +130,23 @@ int wmain(int argc, wchar_t** argv) {
     ctl[2] = addr(runner);
     assert(story.freeRoam(361000) && lookups == 3);
     std::puts("Story guard: one lookup for 10000 stable frames, mission pause, invalidation and recovery passed.");
+
+    // The engine dropped the target and shooting flag between two frames.
+    // A fatal hit must reach the reaction before the normal 130 ms sampler.
+    s.superhero = s.pain = s.shotgun = false;
+    s.injuries = s.neck = true;
+    auto& tracked = realism::actors[victim];
+    tracked.health = hp;
+    tracked.lastSeen = 1000;
+    realism::update(user, 1000, 1000);
+    assert(tracked.priorityUntil == 1200 && tracked.nextHealthCheck == 1130);
+    targeting = false;
+    hp = 0;
+    realism::update(user, 1033, 1033);
+    assert(hp > 0 && !damageable && tracked.injury.bleedUntil == 6033);
+    realism::update(user, 6032, 6032);
+    assert(hp > 0 && !damageable);
+    realism::update(user, 6033, 6033);
+    assert(!hp && damageable);
+    std::puts("Dropped aim target: fatal damage caught on the next frame and released at 5000 game ms.");
 }

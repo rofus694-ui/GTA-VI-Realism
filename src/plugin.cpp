@@ -22,6 +22,7 @@ void readSettings(const wchar_t* path) {
         return std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Realism", key, fallback, path)), low, high);
     };
     settings.witnesses = get(L"Witnesses", 1) != 0;
+    settings.interviews = get(L"Interviews", settings.witnesses ? 1 : 0) != 0;
     settings.radio = get(L"Radio", 1) != 0;
     settings.cars = get(L"Cars", 1) != 0;
     settings.sounds = get(L"Sounds", 1) != 0;
@@ -46,12 +47,14 @@ void readSettings(const wchar_t* path) {
 }
 
 void onKey(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL repeated, BOOL released) {
+    if (!alt && !repeated && !released && settings.interviews) law.interview.key(key);
     if (settings.superhero && key == static_cast<DWORD>(settings.heroKey) &&
         !alt && !repeated && !released) toggleRequested = true;
 }
 
 void reset() {
     power.stop();
+    breath::stop();
     toggleRequested = false;
     lastFire = lastGun = 0;
     law.reset();
@@ -92,7 +95,11 @@ void update(Ped player, Time sample, Time now) {
         lastGun = equippedWeapon(player);
     }
     const Ped target = targetPed();
-    if (target.valid()) observe(target, sample);
+    if (target.valid()) {
+        observe(target, sample);
+        // A lethal hit can remove the aim target before the damage sample.
+        if (s.injuries && actors.contains(target)) actors.at(target).priorityUntil = sample + 200;
+    }
     const bool aimed = s.intimidation && actors.contains(target) && living(target) && WEAPON::IS_PED_ARMED(player, 6);
     if (sample >= nextNearby && (s.injuries || s.lawEnabled() || target.valid())) {
         std::array<Ped,512> list{};
@@ -102,44 +109,73 @@ void update(Ped player, Time sample, Time now) {
         }
         nextNearby = sample + (target.valid() || nativeShot ? 170 : 350);
     }
+    bool warning = false;
     for (auto& [p, a] : actors) {
-        if (sample - a.lastSeen > 650 && !a.injury.wake && !a.injury.bleedUntil) continue;
+        auto& i = a.injury;
+        const bool recent = sample - a.lastSeen <= 650;
+        if (!recent && !i.occupied() && !i.bleedUntil) continue;
         if (a.yielded && !a.threatened && sample - a.lastAim > 3500) a.yielded = false;
         if (!s.injuries && !a.isolated) continue;
-        if (p != target && sample < a.nextHealthCheck && !a.postKnockoutHealth &&
-            !(a.injury.bleedUntil && now >= a.injury.bleedUntil)) continue;
+        if (p != target && sample >= a.priorityUntil && sample < a.nextHealthCheck &&
+            !a.postKnockoutHealth && !i.due(now)) {
+            if (recent && a.closePose) pose(p, a);
+            warning |= recent && a.subtitle;
+            continue;
+        }
         a.nextHealthCheck = sample + 130;
         if (!exists(p)) continue;
-        if ((a.isolated || (a.injury.arm && s.arms)) && !a.injury.wake && living(p) &&
+        if ((a.isolated || (i.arms() && s.arms)) && !i.occupied() && !a.floor && living(p) &&
             PED::IS_PED_RUNNING_MOBILE_PHONE_TASK(p, FALSE) && PED::IS_PED_ON_FOOT(p))
             TASK::TASK_FLEE_PED(p, player, 0, 0);
         if (!s.injuries) continue;
-        const bool bleeding = a.injury.bleedUntil != 0;
-        if ((a.injury.hurt() || a.recovered) && living(p))
-            updateInjury(player, p, a, now, s, aimed && p == target);
-        if (bleeding) continue;
-        const auto hp = ENTITY::GET_ENTITY_HEALTH(p);
-        if (hp < a.health && a.health > 0 && !a.injury.wake &&
-            ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED(p) && !PED::IS_PED_IN_MELEE_COMBAT(p)) {
-            Hash weapon = 0;
-            if (lastFire && sample - lastFire <= 350 &&
-                ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(p, player, FALSE, FALSE)) {
-                weapon = lastGun;
-            } else if (hp <= 0 && PED::GET_PED_SOURCE_OF_DEATH(p) == player) {
-                const Hash cause = PED::GET_PED_CAUSE_OF_DEATH(p);
-                if (cause && WEAPON::IS_WEAPON_VALID(cause)) weapon = cause;
+
+        int hp = ENTITY::GET_ENTITY_HEALTH(p);
+        if (a.postKnockoutHealth) {
+            // The knockout task itself can change health to 10.
+            if (hp == 10 && a.postKnockoutHealth > 10) {
+                hp = a.postKnockoutHealth;
+                ENTITY::SET_ENTITY_HEALTH(p, hp, Ped{}, FALSE, FALSE);
             }
-            wound(player, p, a, hp, s, now, weapon);
-            a.health = ENTITY::GET_ENTITY_HEALTH(p);
-        } else a.health = hp;
+            a.postKnockoutHealth = 0;
+        }
+        if (!i.neck && hp < a.health && a.health > 0) {
+            const bool fatal = hp <= 0 || ENTITY::IS_ENTITY_DEAD(p);
+            const bool playerHit = (fatal && PED::GET_PED_SOURCE_OF_DEATH(p) == player) ||
+                ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(p, player, FALSE, FALSE);
+            if ((playerHit || ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED(p)) &&
+                (fatal || !PED::IS_PED_IN_MELEE_COMBAT(p))) {
+                Hash weapon = 0;
+                if (playerHit && lastFire && sample - lastFire <= 450) weapon = lastGun;
+                if (!weapon && playerHit && fatal) {
+                    const Hash cause = PED::GET_PED_CAUSE_OF_DEATH(p);
+                    if (cause && WEAPON::IS_WEAPON_VALID(cause)) weapon = cause;
+                }
+                if (!weapon && playerHit && sample < a.priorityUntil && WEAPON::IS_PED_ARMED(player, 6))
+                    weapon = equippedWeapon(player);
+                wound(player, p, a, hp, s, now, weapon);
+                hp = ENTITY::GET_ENTITY_HEALTH(p);
+            }
+        }
+        a.health = hp;
+        if (hp > 0 && i.hurt() && !ENTITY::IS_ENTITY_DEAD(p)) {
+            updateInjury(player, p, a, now, s, aimed && p == target);
+            if (recent && a.closePose) pose(p, a);
+            warning |= recent && a.subtitle;
+        } else {
+            a.closePose = a.subtitle = false;
+            if (a.guarded) a.unguard(p);
+        }
     }
-    if (aimed && !actors.at(target).recovered) {
+    if (aimed && !actors.at(target).recovered && actors.at(target).health > 0) {
         const float meters = s.distanceCm / 100.f;
         if (distance2(pos(player), pos(target)) <= meters * meters)
             confront(player, target, actors.at(target), actors, sample, now, s);
     }
     if (s.lawEnabled())
         law.update(player, target, actors, sample, now, s, nativeShot);
+    if (s.interviews) law.interview.draw(now);
+    if (warning && !law.interview.asking())
+        drawText("I... I'm going to pass out...", .5f, .875f, .023f, 0xFFFFFFFF, 1);
     if (sample >= nextCleanup) {
         std::erase_if(actors, [&](const auto& entry) {
             const Actor& a = entry.second;
@@ -155,7 +191,7 @@ void update(Ped player, Time sample, Time now) {
 
 void run() {
     if (!settings.enabled()) {
-        logLine("GTA VI Realism 0.4: all features off. Script stopped before gameplay checks.");
+        logLine("GTA VI Realism 0.5: all features off. Script stopped before gameplay checks.");
         return;
     }
     if (getGameVersion() != 1794606036 || !nativeExists(0x8173B594DC070A03ull) ||
@@ -174,8 +210,8 @@ void run() {
         if (!motion.image) logLine("GTA VI Realism: unsupported player movement layout.");
         power.connect(timing, motion);
     }
-    if (settings.superhero) keyboardHandlerRegister(onKey);
-    showNotification("GTA VI Realism 0.4  /  Made By Rofus");
+    if (settings.superhero || settings.interviews) keyboardHandlerRegister(onKey);
+    showNotification("GTA VI Realism 0.5  /  Made By Rofus");
     uint32_t previous = 0;
     Time now = 1;
     for (;;) {
@@ -185,7 +221,7 @@ void run() {
             continue;
         }
         const auto game = static_cast<uint32_t>(MISC::GET_GAME_TIMER());
-        if (previous) now += std::min(game - previous, 500u);
+        if (previous && game - previous < 60000u) now += game - previous;
         previous = game;
         const auto player = PLAYER::PLAYER_PED_ID();
         const bool ready = !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && !STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS()
@@ -199,6 +235,10 @@ void run() {
             update(player, sample, now);
         else {
             law.reset();
+            // Don't leave temporary damage protection on during scripted scenes.
+            for (auto& [p, a] : actors) {
+                if (a.guarded && exists(p)) a.unguard(p);
+            }
             if (power.enabled()) power.stop();
             toggleRequested = false;
         }
@@ -224,7 +264,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         scriptRegister(module, realism::script);
         unloadHandlerRegister(module, realism::reset);
     } else if (reason == DLL_PROCESS_DETACH && !reserved) {
-        if (realism::settings.superhero) keyboardHandlerUnregister(realism::onKey);
+        if (realism::settings.superhero || realism::settings.interviews) keyboardHandlerUnregister(realism::onKey);
         scriptUnregister(module);
     }
     return TRUE;

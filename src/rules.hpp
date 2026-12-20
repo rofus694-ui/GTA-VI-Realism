@@ -14,6 +14,7 @@ struct Settings {
     bool cars = true;
     bool sounds = true;
     bool intervene = false;
+    bool interviews = true;
     bool intimidation = true;
     bool injuries = true;
     bool movement = true;
@@ -31,7 +32,7 @@ struct Settings {
     int fatality = 70;
     int unconscious = 30;
 
-    bool lawEnabled() const { return witnesses || radio || cars || sounds || intervene; }
+    bool lawEnabled() const { return witnesses || radio || cars || sounds || intervene || interviews; }
     bool usesActors() const { return lawEnabled() || intimidation || injuries; }
     bool enabled() const { return usesActors() || superhero; }
 };
@@ -65,7 +66,7 @@ inline bool resists(const Settings& s, bool armed, int people, int roll) {
     return armed && roll < (people >= 4 ? s.group : s.alone);
 }
 
-enum class Hit { Other, Head, Neck, LeftLeg, RightLeg, Arm };
+enum class Hit { Other, Head, Neck, LeftLeg, RightLeg, LeftArm, RightArm };
 constexpr Hash tag(const char* name) {
     Hash h = 0;
     for (; *name; ++name) {
@@ -81,17 +82,30 @@ constexpr Hash tag(const char* name) {
 inline Hit classify(Hash bone) {
     switch (bone) {
         case tag("skel_neck"): case tag("skel_neck_1"):
+        case tag("skel_neck_0"): case tag("skel_neck_2"):
         case tag("skel_neck0"): case tag("skel_neck1"): case tag("skel_neck2"): return Hit::Neck;
         case tag("skel_head"): case tag("fb_jaw"): case tag("fb_l_eyeball"):
         case tag("fb_r_eyeball"): return Hit::Head;
         case tag("skel_l_thigh"): case tag("skel_l_calf"): case tag("skel_l_foot"):
-        case tag("skel_l_toe0"): return Hit::LeftLeg;
+        case tag("skel_l_toe0"): case tag("rb_l_thighroll"): case tag("rb_l_calfroll"): return Hit::LeftLeg;
         case tag("skel_r_thigh"): case tag("skel_r_calf"): case tag("skel_r_foot"):
-        case tag("skel_r_toe0"): return Hit::RightLeg;
-        case tag("skel_l_clavicle"): case tag("skel_r_clavicle"):
-        case tag("skel_l_upperarm"): case tag("skel_l_forearm"): case tag("skel_l_hand"):
-        case tag("skel_r_upperarm"): case tag("skel_r_forearm"): case tag("skel_r_hand"):
-            return Hit::Arm;
+        case tag("skel_r_toe0"): case tag("rb_r_thighroll"): case tag("rb_r_calfroll"): return Hit::RightLeg;
+        case tag("skel_l_clavicle"): case tag("skel_l_hand"): case tag("skel_l_forearm"):
+        case tag("skel_l_upperarm"): case tag("rb_l_armroll"): case tag("rb_l_forearmroll"):
+        case tag("skel_l_finger00"): case tag("skel_l_finger01"): case tag("skel_l_finger02"):
+        case tag("skel_l_finger10"): case tag("skel_l_finger11"): case tag("skel_l_finger12"):
+        case tag("skel_l_finger20"): case tag("skel_l_finger21"): case tag("skel_l_finger22"):
+        case tag("skel_l_finger30"): case tag("skel_l_finger31"): case tag("skel_l_finger32"):
+        case tag("skel_l_finger40"): case tag("skel_l_finger41"): case tag("skel_l_finger42"):
+            return Hit::LeftArm;
+        case tag("skel_r_clavicle"): case tag("skel_r_hand"): case tag("skel_r_forearm"):
+        case tag("skel_r_upperarm"): case tag("rb_r_armroll"): case tag("rb_r_forearmroll"):
+        case tag("skel_r_finger00"): case tag("skel_r_finger01"): case tag("skel_r_finger02"):
+        case tag("skel_r_finger10"): case tag("skel_r_finger11"): case tag("skel_r_finger12"):
+        case tag("skel_r_finger20"): case tag("skel_r_finger21"): case tag("skel_r_finger22"):
+        case tag("skel_r_finger30"): case tag("skel_r_finger31"): case tag("skel_r_finger32"):
+        case tag("skel_r_finger40"): case tag("skel_r_finger41"): case tag("skel_r_finger42"):
+            return Hit::RightArm;
         default: return Hit::Other;
     }
 }
@@ -119,30 +133,68 @@ constexpr bool allowedKey(int key) {
 }
 
 struct Injury {
-    bool left = false, right = false, arm = false;
-    Time wake = 0, bleedUntil = 0;
+    bool left = false, right = false, leftArm = false, rightArm = false;
+    bool neck = false;
+    unsigned hits = 0;
+    Time panicUntil = 0, downUntil = 0, wake = 0, bleedUntil = 0;
     int bleedStartHealth = 0;
-    bool hurt() const { return arm || left || right || wake || bleedUntil; }
-    bool canCall(const Settings& s) const { return !bleedUntil && !wake && !(arm && s.arms); }
-    void startBleeding(Time now, int hp) {
-        if (bleedUntil) return;
-        wake = 0;
-        bleedUntil = now + 10000;
-        bleedStartHealth = std::max(1, hp);
+    bool arms() const { return leftArm || rightArm; }
+    int legs() const { return int(left) + int(right); }
+    bool hurt() const { return hits || neck; }
+    bool occupied() const { return wake || panicUntil || downUntil || neck; }
+    bool canCall(const Settings& s) const { return !occupied() && !(arms() && s.arms); }
+    bool due(Time now) const {
+        return (panicUntil && now >= panicUntil) || (downUntil && now >= downUntil) ||
+               (wake && now >= wake) || (bleedUntil && now >= bleedUntil);
+    }
+    void startNeck(Time now) {
+        if (neck) return;
+        neck = true;
+        wake = panicUntil = downUntil = 0;
+        bleedUntil = now + 5000;
     }
     int remainingHealth(Time now, int hp) const {
         if (!bleedUntil || hp <= 0) return hp;
         if (now >= bleedUntil) return 0;
-        const auto limit = (bleedStartHealth * (bleedUntil - now) + 9999) / 10000;
+        if (neck) return hp;
+        const auto limit = (bleedStartHealth * (bleedUntil - now) + 11999) / 12000;
         return std::min(hp, static_cast<int>(limit));
     }
-    int legs() const { return int(left) + int(right); }
-
-    void mark(Hit hit, bool critical, Time now, int seconds) {
+    float rate() const {
+        if (legs() == 1) return 0.55f;
+        return std::max(0.35f, 0.95f - 0.13f * hits);
+    }
+    float limp() const {
+        if (legs() == 1) return 0.6f;
+        return std::min(1.f, 0.19f + 0.16f * hits);
+    }
+    void mark(Hit hit, bool critical, Time now, int seconds, int hp, int chance) {
+        if (neck) return;
         left |= hit == Hit::LeftLeg;
         right |= hit == Hit::RightLeg;
-        arm |= hit == Hit::Arm;
-        if (critical || hit == Hit::Head) wake = now + 1000ull * seconds;
+        leftArm |= hit == Hit::LeftArm;
+        rightArm |= hit == Hit::RightArm;
+        ++hits;
+        if (hits >= 4 && !bleedUntil && chance < 35) {
+            bleedUntil = now + 12000;
+            bleedStartHealth = std::max(1, hp);
+        }
+        if (wake || panicUntil) return; // A second impact still records its side.
+        if (hit == Hit::Head) {
+            downUntil = 0;
+            wake = now + 1000ull * seconds;
+        } else if (critical) {
+            downUntil = 0;
+            panicUntil = now + 5000;
+        } else {
+            downUntil = now + 2500;
+        }
+    }
+    bool collapse(Time now, int seconds) {
+        if (!panicUntil || now < panicUntil) return false;
+        wake = panicUntil + 1000ull * seconds;
+        panicUntil = 0;
+        return true;
     }
     bool awaken(Time now) {
         if (!wake || now < wake) return false;

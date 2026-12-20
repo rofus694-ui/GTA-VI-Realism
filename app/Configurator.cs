@@ -83,7 +83,7 @@ internal sealed class Configurator
         field.Text = path;
         field.ToolTip = path;
         values.Clear();
-        status.Text = "Alpha 0.4   ·   Story Mode 1.0.2.1   ·   Close the game before applying changes.";
+        status.Text = "Alpha 0.5   ·   Story Mode 1.0.2.1   ·   Close the game before applying changes.";
         if (!Directory.Exists(folder)) status.Text = "Click Change folder to select your VODKA mods folder.";
         Run(delegate {
             if (File.Exists(At(Config))) {
@@ -202,6 +202,7 @@ internal sealed class Configurator
         if (scrollToTop) ((ScrollViewer)window.FindName("Scroll")).ScrollToTop();
         if (tab == 0) {
             Toggle("Witnesses","Isolated robberies","A lone victim flees without calling the police.");
+            Toggle("Interviews","Store robbery questions","Holster your weapon. Use the left or right arrow to direct a nearby officer.",values["Witnesses"] == 1);
             Toggle("Sounds","Anonymous gunshots","Each person who only hears a burst has a 50% chance to report the location.");
             Range("Hearing","Hearing range","",10,120,5,65," m",values["Sounds"] == 1);
             Toggle("Radio","Police radio delay","Officers need time to call for backup.");
@@ -216,15 +217,15 @@ internal sealed class Configurator
             Range("Alone","Resistance · 1–3 people","Chance an armed person resists when threatened.",0,100,5,10,"%",enabled);
             Range("Group","Resistance · 4 or more","Each armed person gets one chance per encounter.",0,100,5,50,"%",enabled);
         } else if (tab == 2) {
-            Toggle("Injuries","Persistent injuries","Keep each NPC's injuries until they despawn.");
+            Toggle("Injuries","Persistent injuries","Light hits cause a fall. Critical hits trigger 5 seconds of panic before a blackout.");
             bool enabled = values["Injuries"] == 1;
             Toggle("Shotgun","Shotgun limb loss","Shotgun hits can remove the part of the arm or leg struck.",true,enabled);
-            Toggle("Neck","Neck wounds","Cause distress and bleeding for 10 seconds before death.",true,enabled);
+            Toggle("Neck","Neck wounds","A detected neck shot triggers a fixed 5 seconds of distress before death.",true,enabled);
             Range("Fatality","Headshot fatality","",0,100,5,70,"%",enabled);
             Range("Unconscious","Time unconscious","",5,120,5,30," s",enabled);
-            Toggle("Movement","Leg injuries","Two injured legs slow movement more than one.",true,enabled);
-            Toggle("Arms","Arm injuries","Restrict weapon use and phone calls.",true,enabled);
-            Toggle("Pain","Pain sounds","",true,enabled);
+            Toggle("Movement","Injured movement","One injured leg causes a limp. Two keep the NPC on the ground.",true,enabled);
+            Toggle("Arms","Arm injuries","Guard injured arms and interrupt climbing, vaulting, calls and weapon use.",true,enabled);
+            Toggle("Pain","Pain sounds","Play pain cries and a close-range gasp for neck wounds.",true,enabled);
         } else {
             Toggle("Superhero","Enable Superhero hotkey","Starts off in game. Press the key once to activate and again to resume.");
             Hotkey(values["Superhero"] == 1);
@@ -235,7 +236,7 @@ internal sealed class Configurator
         }
     }
 
-    static readonly string[] Features = {"Witnesses", "Sounds", "Radio", "Cars", "Intervene",
+    static readonly string[] Features = {"Witnesses", "Sounds", "Radio", "Cars", "Intervene", "Interviews",
         "Intimidation", "Injuries", "Superhero"};
     void DisableAll()
     {
@@ -304,7 +305,7 @@ internal sealed class Configurator
                 ui.tab = i;
                 ui.Display();
             }
-            if (ui.values.Count != 21 || ui.values["HeroKey"] != 0x71) throw new Exception("Missing setting");
+            if (ui.values.Count != 22 || ui.values["HeroKey"] != 0x71) throw new Exception("Missing setting");
             ui.values["Delay"] = 9;
             ui.values["HeroKey"] = 0x76;
             ui.Install();
