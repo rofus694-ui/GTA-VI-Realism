@@ -50,6 +50,7 @@ internal sealed class Configurator
             Display();
             status.Text = "All tabs reset. Save to apply the defaults.";
         };
+        ((Button)window.FindName("Disable")).Click += delegate { DisableAll(); };
         ((Button)window.FindName("Browse")).Click += delegate {
             using (var picker = new Forms.FolderBrowserDialog()) {
                 picker.Description = "Choose VODKA's mods folder";
@@ -82,7 +83,7 @@ internal sealed class Configurator
         field.Text = path;
         field.ToolTip = path;
         values.Clear();
-        status.Text = "Alpha 0.2   ·   Story Mode 1.0.2.1   ·   Close the game before applying changes.";
+        status.Text = "Alpha 0.3   ·   Story Mode 1.0.2.1   ·   Close the game before applying changes.";
         if (!Directory.Exists(folder)) status.Text = "Click Change folder to select your VODKA mods folder.";
         Run(delegate {
             if (File.Exists(At(Config))) {
@@ -227,11 +228,20 @@ internal sealed class Configurator
         } else {
             Toggle("Superhero","Enable Superhero hotkey","Starts off in game. Press the key once to activate and again to resume.");
             Hotkey(values["Superhero"] == 1);
-            Row("Move at normal speed","Nearby people and their vehicles freeze. Punches briefly release the target.",
-                new TextBlock {Text="On foot",Foreground=BrushOf("#FFBEA4")});
-            Row("Slow bullets","Tap fire for one visible shot. A round travels five meters in five seconds.",
-                new TextBlock {Text="1 m/s",Foreground=BrushOf("#FFBEA4")});
+            Row("Slow motion","NPCs react to punches and gunshots in slow motion. You move normally on foot.",
+                new TextBlock {Text="5% world speed",Foreground=BrushOf("#FFBEA4")});
+            Row("Gunfire","Use your usual controls. The game handles shots, ammo and impacts.",
+                new TextBlock {Text="Standard",Foreground=BrushOf("#FFBEA4")});
         }
+    }
+
+    static readonly string[] Features = {"Witnesses", "Sounds", "Radio", "Cars", "Intervene",
+        "Intimidation", "Injuries", "Superhero"};
+    void DisableAll()
+    {
+        foreach (var key in Features) values[key] = 0;
+        Display();
+        status.Text = "All features off. Save to stop Realism on the next launch. Your tuning is preserved.";
     }
 
     void Install()
@@ -272,7 +282,9 @@ internal sealed class Configurator
         }
         foreach (var file in replaced) File.Delete(At(file + suffix + ".bak"));
         Buttons();
-        status.Text = "GTA VI Realism installed. Start Story Mode to use these settings.";
+        bool disabled = Array.TrueForAll(Features, key => values.ContainsKey(key) && values[key] == 0);
+        status.Text = disabled ? "All features off. Realism will skip gameplay checks on the next launch."
+            : "GTA VI Realism installed. Start Story Mode to use these settings.";
     }
 
     void Uninstall()
@@ -301,7 +313,11 @@ internal sealed class Configurator
             File.WriteAllText(ui.At(Hook), "existing");
             ui.SelectFolder(path);
             if (ui.values["Delay"] != 9 || ui.values["HeroKey"] != 0x76) throw new Exception("Settings reload failed");
+            ui.DisableAll();
             ui.Install();
+            ui.SelectFolder(path);
+            if (Array.Exists(Features, key => ui.values[key] != 0) || ui.values["HeroKey"] != 0x76 ||
+                ui.values["Delay"] != 9) throw new Exception("Disable all did not persist correctly");
             ui.Uninstall();
             if (File.Exists(ui.At(Plugin)) || File.ReadAllText(ui.At(Hook)) != "existing")
                 throw new Exception("Uninstall touched the shared hook or left the plugin");

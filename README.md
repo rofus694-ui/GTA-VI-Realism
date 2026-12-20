@@ -2,7 +2,7 @@
 
 <sub>Made By Rofus</sub>
 
-**[Download GTA VI Realism for Windows](https://github.com/rofus694-ui/GTA-VI-Realism/raw/main/download/GTA-VI-Realism.zip)** · Alpha 0.2 · Story Mode free roam
+**[Download GTA VI Realism for Windows](https://github.com/rofus694-ui/GTA-VI-Realism/raw/main/download/GTA-VI-Realism.zip)** · Alpha 0.3 · Story Mode free roam
 
 GTA VI Realism changes how nearby witnesses, officers and injured NPCs react. Use the Windows configurator to choose features and tune the timing and probabilities.
 
@@ -12,21 +12,27 @@ This alpha targets **Xbox Series 1.0.2.1 in VODKA on Windows x64**. The build, i
 
 1. Close the game and extract the [download ZIP](https://github.com/rofus694-ui/GTA-VI-Realism/raw/main/download/GTA-VI-Realism.zip).
 2. Open **RealismConfigurator.exe**. Check the detected folder against **VODKA → Mods → Open folder**. Use **Change folder** if needed.
-3. Pick your settings and click **Install mod**. For an existing installation, use **Save changes** in the new configurator to update. Start Story Mode and look for the GTA VI Realism 0.2 notification.
+3. Pick your settings and click **Install mod**. For an existing installation, use **Save changes** in the new configurator to update. Start Story Mode and look for the GTA VI Realism 0.3 notification.
 
 The app installs `GTAVIRealism.asi` and `GTAVIRealism.ini`. It includes ViceHook 0.10.1 and keeps an existing copy if present. If you also use Simple Menu, switch off No Cops and Dumber Cops while testing reports.
 
 Reopen the app with the game closed to change settings or **Uninstall**. Uninstall removes this plugin and keeps the shared loader and your preferences.
 
+To check a recurring hitch, click **Disable all**, then **Save changes** and start the game. With every feature off, Realism exits before running gameplay checks or registering a hotkey. You should see `all features off` in `mods\ViceHook.log` and no Realism startup notification. Other mods still run. Reopen this version of the configurator when you want to enable features again. Saving from an older app reinstalls that older plugin.
+
 ![Windows configurator showing the Superhero controls](configurator.png)
 
 ## Superhero
 
-Press **F2** in free roam to freeze nearby NPCs and their vehicles. Your player moves at normal speed. A punch briefly releases its target before the freeze resumes. Tap the left mouse button or right trigger with a gun equipped on foot to launch one visible round at **1 meter per second**. Five meters takes about five seconds.
+Press **F2** in free roam to slow the world to **5% speed**. NPC animations and physics, including reactions to punches and gunshots, follow the game clock. A separate player speed setting aims to keep you moving normally on foot.
 
-Press the key again to release the scene and cancel rounds still in flight. Changing characters, loading and leaving gameplay also end the effect. To rebind it, open **Superhero**, click the current key and press F2–F12, a letter or a number. Choose a key you do not use for movement. **Esc** cancels the change.
+Use your usual fire button, including holding it for automatic weapons. The game handles firing, ammunition, projectiles and impacts. Version 0.3 removes the orange markers, delayed shots, repeated collision checks and NPC freezes. Some weapon cooldowns, paired melee animations, reloads and vehicles may still follow world time.
 
-Superhero uses local movement and position controls. Some animations, ragdolls, projectiles from other characters and distant traffic can keep moving. The slow rounds simulate a straight path and apply a game impact on contact. They use one round of ammo per tap, up to 24 rounds in flight and 100 meters of travel. Switching off cancels the remaining shots.
+Press the key again to resume. Changing characters, loading and leaving gameplay also end the effect. Turn off Focus and other game speed mods before using Superhero. If the timing checks fail, Superhero stays off. To rebind it, open **Superhero**, click the current key and press F2–F12, a letter or a number. **Esc** cancels the change.
+
+## Performance in 0.3
+
+The previous build checked nearby NPCs even with every feature off. This version skips those checks when no feature needs them. With only Superhero enabled, it waits for the hotkey before checking the game. With gameplay features active, it locates the story controller once and checks its mission flags directly. Loading a new scene or losing the controller can trigger another lookup. If the check fails, the features pause.
 
 ## What to try
 
@@ -53,10 +59,14 @@ Superhero uses local movement and position controls. Some animations, ragdolls, 
 
 Use Visual Studio 2022 with the x64 C++ tools, the Windows .NET Framework 4.x tools and Python 3. Use the [ViceHook SDK](https://github.com/0x000NULL/vicehook) with its matching runtime. From a Windows command prompt in this checkout, set `VICE_SDK` to the SDK folder containing `inc` and `lib`, and `VICE_RUNTIME` to the full path of `ViceHook.dll`. Run `build.cmd`.
 
-The build produces the plugin, runs the rules, dispatch and Superhero simulations, builds the configurator, tests installation in a temporary directory, and verifies `build/GTA-VI-Realism.zip`.
+The build produces the plugin, runs the rules, dispatch, Superhero and idle simulations, builds the configurator, tests installation and Disable all in a temporary directory, and verifies `build/GTA-VI-Realism.zip`.
+
+To check the timer layout against a local copy of the supported build, run `build\power.exe "path\to\game_scarlett_master.exe"`. This optional test maps the file read-only without executing it. In free roam, check single shots and automatic fire, punch reactions, movement on foot and a second key press to restore normal speed.
 
 ## Credits
 
-The shotgun integration uses game interface research published by [bbc-mods](https://github.com/fxceless/bbc-mods/blob/7bd9aadd38333dccaf5fc6fa9d39ff86602fc47a/mods/chainsaw/src/rva.rs#L1911) and [OverkillVI](https://github.com/WinterMeat/OverkillVI). Camera handling uses [Kerosene's rotation notes](https://kerosene.gg/research/world/camera-freecam-noclip/).
+The cached mission check uses the controller and runner layout documented in [ViceHook's story flow source](https://github.com/0x000NULL/vicehook/blob/01ab183/src/flow.cpp).
+
+The shotgun integration uses game interface research published by [bbc-mods](https://github.com/fxceless/bbc-mods/blob/7bd9aadd38333dccaf5fc6fa9d39ff86602fc47a/mods/chainsaw/src/rva.rs#L1911) and [OverkillVI](https://github.com/WinterMeat/OverkillVI). [OverkillVI's timer notes](https://github.com/WinterMeat/OverkillVI/blob/main/overkill_core.hpp) informed the minimum time step check. [QuicksilverVI](https://github.com/ApolloVulpez/QuicksilverVI) inspired the 5% speed target.
 
 Built with [ViceHook](https://github.com/0x000NULL/vicehook) and the [GTA VI NativeDB](licenses/ViceHook-Notices.md). The police model IDs and identification layout are adapted from [Kerosene](https://github.com/ACDevkit/Kerosene) and [Gamen0ut's vehicle identification research](https://kerosene.gg/research/player/heat/). Bone classification follows the [GTA VI bone tag reference](https://hexm.net/gta6-bones/). Third-party licenses are in [licenses](licenses).

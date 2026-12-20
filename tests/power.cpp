@@ -1,109 +1,149 @@
 #include "../src/superhero.hpp"
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
+#include <limits>
 
+using namespace realism::hero;
 namespace {
-constexpr Ped player{1,1}, pedestrian{2,2}, driver{3,3};
-constexpr Vehicle traffic{4,4}, own{5,5};
-constexpr Hash gun = 0x63701876u;
-uint64_t command, args[16], result[4];
-int index = 0, shots = 0, ammo = 15, dots = 0;
-bool ice[6]{}, blocked[6]{}, melee = false;
-Vector3 rayEnd{};
-template<typename T> void out(T value) { std::memcpy(result, &value, sizeof(value)); }
+constexpr float original = 1.f / 30.f;
+float script = 1.f, effective = 1.f, step = original, rate = 1.f;
+bool lockWorld = false, rejectPlayer = false;
+int calls = 0, writes = 0;
+uint64_t command, args[2], result;
+unsigned int count = 0;
+
+float argument(unsigned int n) {
+    float x;
+    std::memcpy(&x, &args[n], sizeof x);
+    return x;
 }
 
-void nativeInit(uint64_t id) { command = id; index = 0; }
-void nativePush64(uint64_t value) { args[index++] = value; }
-void drawRect(float, float, float, float, uint32_t) { ++dots; }
+void restored(const Power& power) {
+    assert(!power.enabled() && step == original);
+    assert(script == 1.f && effective == 1.f && rate == 1.f);
+}
+
+// Optional read-only layout test on a locally supplied game image.
+// Map it as non-executable data. Never load the game or run its code.
+void verifyImage(const wchar_t* path) {
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    assert(file != INVALID_HANDLE_VALUE);
+    HANDLE mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY | SEC_IMAGE_NO_EXECUTE, 0, 0, nullptr);
+    assert(mapping != nullptr);
+    void* view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+    assert(view != nullptr);
+    const auto layout = Timing::locate(reinterpret_cast<uintptr_t>(view));
+    assert(layout.minimum && *layout.minimum == original && *layout.script == 1.f);
+    UnmapViewOfFile(view);
+    CloseHandle(mapping);
+    CloseHandle(file);
+    std::puts("Read-only verification of the game timer and both player native layouts passed.");
+}
+}
+
+void nativeInit(uint64_t id) { command = id; count = 0; }
+void nativePush64(uint64_t value) { assert(count < 2); args[count++] = value; }
 void showNotification(const char*) {}
 uint64_t* nativeCall() {
-    std::fill(std::begin(result), std::end(result), 0);
+    ++calls;
+    result = 0;
     switch (command) {
-        case 0xD1F0E9882BD42914ull: result[0] = args[0] != 0; break;
-        case 0xE5D157829F6B52FEull:
-            if (args[0] == driver.a) out(traffic);
+        case 0xAF7AB7A9697D509Full:
+            assert(count == 1);
+            ++writes;
+            if (!lockWorld) script = effective = argument(0);
             break;
-        case 0xE152AEA6B1DF64D3ull: out(melee); break;
-        case 0xED6802C6E75C1611ull: out(pedestrian); break;
-        case 0x158C3F087DC97878ull: out(100); break;
-        case 0x0FCD5772D974C514ull: out(blocked[args[0]]); break;
-        case 0x9268240B607556B2ull: blocked[args[0]] = args[2] != 0; break;
-        case 0xA848BFF0F7C2B682ull: out(ice[args[0]]); break;
-        case 0x294E68AB82610485ull:
-            assert(args[0] != player.a && args[0] != own.a);
-            ice[args[0]] = args[2] != 0;
+        case 0x3D2CC1941DB023F0ull:
+            assert(count == 1 && args[0] == 0);
+            std::memcpy(&result, &rate, sizeof rate);
             break;
-        case 0xA7E3A4AAB81B1688ull:
-        case 0x126CE6A66E641EC1ull:
-        case 0x5AF5C62EF7A407F0ull:
-        case 0x26A8372BB81C7A4Full:
-        case 0x2A060376D68F6D60ull:
-        case 0x32F80E5ECB9E97D7ull:
-        case 0xA7D6A859FDAD2D4Aull: break;
-        case 0x4C80A64DFE011982ull:
-        case 0xF5C1568E3496F097ull: out(1); break;
-        case 0x465FE2ABC5781BB4ull:
-            *reinterpret_cast<uint64_t*>(args[2]) = gun;
-            out(1);
+        case 0xB916583434FD0762ull:
+            assert(count == 2 && args[0] == 0);
+            assert(argument(1) == 1.f || effective == slow);
+            ++writes;
+            if (!rejectPlayer) rate = argument(1);
             break;
-        case 0xCD94608B80152C74ull: out(25); break;
-        case 0xAA86B93EC62DDFCEull: out(ammo); break;
-        case 0xEE189281A02E1E0Full: ammo = static_cast<int>(args[3]); break;
-        case 0xF467A691A6ACDFDFull: out(Vector3{0,-2,1}); break;
-        case 0x6C660BB25792A0F9ull:
-        case 0xBF1794B1E83F8039ull: out(Vector3{0,0,1}); break;
-        case 0xA44F6468DBED263Full: out(Vector3{0,1,0}); break;
-        case 0x5CE1AA79C886F927ull:
-            std::memcpy(&rayEnd, args+2, sizeof rayEnd);
-            out(1);
-            break;
-        case 0xAEF704E212175383ull:
-            if (rayEnd.y >= 5.f) {
-                *reinterpret_cast<uint64_t*>(args[1]) = 1;
-                *reinterpret_cast<Vector3*>(args[2]) = {0,5,1};
-                *reinterpret_cast<Entity*>(args[4]) = pedestrian;
-            }
-            out(2);
-            break;
-        case 0x3374F13934AF2850ull:
-            *reinterpret_cast<float*>(args[2]) = .5f;
-            *reinterpret_cast<float*>(args[3]) = .5f;
-            out(1);
-            break;
-        case 0x389F90D37989AB34ull: ++shots; break;
-        default: std::printf("Unexpected native %llx\n", command); std::abort();
+        default:
+            // No firing override, synthetic shots, ammo edits, raycasts,
+            // NPC task changes or freezes are allowed from Superhero.
+            std::abort();
     }
-    return result;
+    return &result;
 }
 
-int main() {
-    realism::Actors actors;
-    actors[pedestrian] = {};
-    actors[driver] = {};
-    realism::hero::Power power;
-    auto step = [&](int time, bool pull = false) {
-        for (auto& [p, a] : actors) a.lastSeen = time;
-        return power.update(player, actors, time, pull);
-    };
+int wmain(int argc, wchar_t** argv) {
+    if (argc > 1) verifyImage(argv[1]);
+    Power power;
+    power.connect(Timing::locate(0));
     power.toggle();
-    assert(step(1000, true));
-    assert(ice[2] && ice[4] && blocked[2] && !shots && ammo == 14);
-    for (int t = 1100; t < 6000; t += 100) assert(!step(t, true));
-    assert(shots == 0 && dots > 0 && ammo == 14);
-    step(6000);
-    assert(shots == 1 && !ice[2] && actors.at(pedestrian).impactWeapon == gun);
-    step(6200);
-    assert(ice[2]);
-    melee = true;
-    step(6300);
-    assert(!ice[2]);
-    step(6500);
-    assert(ice[2]);
-    assert(step(6600, true));
+    assert(calls == 0);
+    restored(power);
+    power.connect({&script, &effective, &step});
     power.toggle();
-    assert(!ice[2] && !ice[4] && !blocked[2]);
-    step(15000);
-    assert(shots == 1 && !power.enabled());
-    std::puts("Superhero: 5 m at 5 s, single impact, punch pause, cleanup and cancellation passed.");
+    assert(power.enabled() && effective == .05f && effective * rate == 1.f);
+    assert(step <= slow / 120.f && writes == 2);
+    const int initial = calls;
+    for (int i = 0; i < 10000; ++i) power.update();
+    assert(calls == initial + 10000 && writes == 2);
+    power.toggle();
+    restored(power);
+    const int idle = calls;
+    power.stop();
+    power.update();
+    assert(calls == idle);
+
+    // Normal reset, game lock, missing player, and another time effect.
+    power.toggle();
+    script = effective = rate = 1.f;
+    power.update();
+    assert(power.enabled() && rate == playerRate && effective == slow);
+    power.stop();
+    restored(power);
+    lockWorld = true;
+    power.toggle();
+    restored(power);
+    lockWorld = false;
+    rejectPlayer = true;
+    power.toggle();
+    restored(power);
+    rejectPlayer = false;
+    rate = -1.f;
+    power.toggle();
+    assert(!power.enabled() && step == original && script == 1.f && rate == -1.f);
+    rate = 1.f;
+    effective = .25f;
+    power.toggle();
+    assert(!power.enabled() && effective == .25f && script == 1.f && rate == 1.f);
+    effective = 1.f;
+
+    // Leave preexisting fine timing alone. Do not undo a later owner's settings.
+    step = .0001f;
+    power.toggle();
+    assert(power.enabled() && step == .0001f);
+    power.stop();
+    assert(step == .0001f);
+    step = original;
+    power.toggle();
+    script = effective = .4f;
+    power.update();
+    assert(!power.enabled() && script == .4f && rate == 1.f && step == original);
+    script = effective = 1.f;
+    power.toggle();
+    rate = 1.5f;
+    step = .01f;
+    power.update();
+    assert(!power.enabled() && rate == 1.5f && script == 1.f && step == .01f);
+    rate = 1.f;
+    step = std::numeric_limits<float>::quiet_NaN();
+    power.toggle();
+    assert(!power.enabled() && script == 1.f);
+    step = original;
+    for (int i = 0; i < 100; ++i) {
+        power.toggle();
+        assert(power.enabled());
+        power.stop();
+        restored(power);
+    }
+    std::puts("Superhero timing, gunfire passthrough, bounded calls, conflicts and cleanup passed.");
 }

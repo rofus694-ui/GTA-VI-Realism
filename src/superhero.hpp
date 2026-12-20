@@ -1,250 +1,131 @@
 #pragma once
-#include "scene.hpp"
-#include <cmath>
+#include "natives.h"
+#include <atomic>
+#include <cstring>
 
 namespace realism::hero {
-inline Vector3 add(Vector3 a, Vector3 b) { return {a.x+b.x, a.y+b.y, a.z+b.z}; }
-inline Vector3 sub(Vector3 a, Vector3 b) { return {a.x-b.x, a.y-b.y, a.z-b.z}; }
-inline Vector3 scale(Vector3 v, float factor) { return {v.x*factor, v.y*factor, v.z*factor}; }
-inline float dot(Vector3 a, Vector3 b) { return a.x*b.x + a.y*b.y + a.z*b.z; }
-inline Vector3 direction(Vector3 angles, float unit) {
-    const float pitch = angles.x * unit, yaw = angles.z * unit;
-    return {-std::sin(yaw)*std::cos(pitch), std::cos(yaw)*std::cos(pitch), std::sin(pitch)};
-}
-inline Vector3 aim(Ped player, Vector3 camera) {
-    // The camera's rotation units can vary by layer. Compare the two readings
-    // with the player's direction and reject impossible radian values.
-    const auto rot = CAM::GET_GAMEPLAY_CAM_ROT(2);
-    const auto degrees = direction(rot, 0.01745329252f);
-    if (std::abs(rot.z) > 6.29f || std::abs(rot.x) > 1.58f) return degrees;
-    const auto radians = direction(rot, 1.f);
-    auto facing = ENTITY::GET_ENTITY_FORWARD_VECTOR(player);
-    auto shoulder = pos(player);
-    shoulder.z += 0.55f;
-    if (distance2(camera, shoulder) > 1.f) facing = sub(shoulder, camera);
-    return dot(radians, facing) > dot(degrees, facing) ? radians : degrees;
-}
+constexpr float slow = 0.05f;
+constexpr float playerRate = 1.f / slow;
+constexpr float fineStep = 1.f / 3000.f;
 
-struct Contact { Vector3 point{}; Entity entity{}; };
-enum class Trace { Miss, Hit, Unknown };
-inline Trace probe(Ped player, Vector3 from, Vector3 to, Contact& contact) {
-    const int handle = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(from, to, -1, player, 7);
-    alignas(16) uint64_t hit[2]{};
-    alignas(16) Vector3 point{}, normal{};
-    alignas(16) Entity entity{};
-    const auto state = vh::invoke<int>(0xAEF704E212175383ull, handle, hit, &point, &normal, &entity, FALSE);
-    if (state != 2) return Trace::Unknown;
-    if (!(hit[0] & 255)) return Trace::Miss;
-    contact = {point, entity};
-    return Trace::Hit;
-}
+// The Xbox 1.0.2.1 player natives take a local player index, not a Ped.
+// The setter and getter access the same multiplier used by the ped clock.
+inline float localRate() { return PLAYER::_0x3D2CC1941DB023F0(0); }
+inline void localRate(float rate) { PLAYER::_0xB916583434FD0762(0, rate); }
 
-struct Round {
-    Vector3 origin, forward;
-    Hash weapon;
-    Time start;
-    float checked = 0;
-    float nextProbe = 0;
-    float traveled(Time now) const { return float(now - start) / 1000.f; }
-    Vector3 at(float meters) const { return add(origin, scale(forward, meters)); }
-};
+struct Timing {
+    const volatile float* script = nullptr;
+    const volatile float* effective = nullptr;
+    float* minimum = nullptr;
 
-inline void tracer(const Round& round, float meters) {
-    // Draw the same world point from the current camera each frame.
-    for (int i = 3; i >= 0; --i) {
-        const auto point = round.at(std::max(0.f, meters - 0.045f*i));
-        alignas(16) float x[4]{}, y[4]{};
-        if (!GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD(point, reinterpret_cast<Any>(x),
-                reinterpret_cast<Any>(y)) || !(x[0] > 0 && x[0] < 1 && y[0] > 0 && y[0] < 1)) continue;
-        const float h = i ? .003f : .0056f;
-        const float w = h * .56f;
-        drawRect(x[0]-w, y[0]-h, w*2, h*2, 0xFFA13F48);
-        drawRect(x[0]-w*.5f, y[0]-h*.5f, w, h, i ? 0xFFBB6190 : 0xFFEFACFF);
+    // Check both timer loads, the script slot and the local multiplier
+    // accessors before using the build-specific timer data. No code edits.
+    static Timing locate(uintptr_t base) {
+        if (!base) return {};
+        __try {
+            const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+            if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 64 || dos->e_lfanew > 4096) return {};
+            const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+            if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.TimeDateStamp != 1794606036 ||
+                nt->OptionalHeader.SizeOfImage != 0x0B06D000) return {};
+            const auto* bytes = reinterpret_cast<const unsigned char*>(base);
+            if (memcmp(bytes + 0x222607D, "\xc5\xfa\x10\x0d\xdb\x15\x62\x04", 8) ||
+                memcmp(bytes + 0x222609C, "\xc5\xfa\x10\x1d\xbc\x15\x62\x04", 8) ||
+                memcmp(bytes + 0x3E957C2, "\xc5\xfa\x11\x05\x2a\x31\xf4\x02", 8) ||
+                memcmp(bytes + 0x3E95835, "\xc5\xfa\x11\x05\x43\x03\xf6\x02", 8) ||
+                memcmp(bytes + 0x450F8C1, "\x48\x8b\x80\xa8\x10\0\0\xc5\xfa\x11\xb0\xa4\x0c\0\0", 15) ||
+                memcmp(bytes + 0x4515FB5, "\x48\x8b\x80\xa8\x10\0\0\xc5\xfa\x10\xb0\xa4\x0c\0\0", 15)) return {};
+            return {reinterpret_cast<const float*>(base + 0x6DD88F4),
+                    reinterpret_cast<const float*>(base + 0x6DF5B80),
+                    reinterpret_cast<float*>(base + 0x6847660)};
+        } __except(EXCEPTION_EXECUTE_HANDLER) { return {}; }
     }
-}
 
-struct Hold {
-    bool frozen = false;
-    bool slowed = false;
-    bool blocked = false;
-    Time movingUntil = 0;
-    Time seen = 0;
-    Time nextStand = 0;
-    int health = 0;
-
-    void thaw(Entity e) {
-        if (frozen) ENTITY::FREEZE_ENTITY_POSITION(e, FALSE);
-        frozen = false;
-    }
-    void release(Entity e) {
-        if (!exists(e)) return;
-        thaw(e);
-        if (slowed) PED::SET_PED_MOVE_RATE_OVERRIDE(e, 1.f);
-        if (blocked) PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(e, FALSE);
-    }
-    void pin(Entity e, Time now) {
-        if (frozen || now < movingUntil || ENTITY::_IS_ENTITY_FROZEN(e)) return;
-        ENTITY::FREEZE_ENTITY_POSITION(e, TRUE);
-        frozen = true;
+    bool replaceStep(float expected, float desired) const {
+        __try {
+            return std::atomic_ref<float>(*minimum).compare_exchange_strong(expected, desired);
+        } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
     }
 };
-
-inline bool triggerPressed() {
-    DWORD foreground = 0;
-    GetWindowThreadProcessId(GetForegroundWindow(), &foreground);
-    if (foreground != GetCurrentProcessId()) return false;
-    VhPad pad{};
-    return (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 ||
-           (getPadState(&pad) && pad.rightTrigger > 45);
-}
 
 class Power {
-    std::map<Entity, Hold, ByHandle> holds;
-    std::vector<Round> rounds;
-    Time nextScan = 0, nextShot = 0;
-    Ped punching{};
-    bool triggerDown = false;
+    Timing clock{};
+    float savedStep = 0.f;
     bool active = false;
+    bool ownsPlayer = false;
+    bool ownsWorld = false;
 
-    void restrain(Ped player, const Actors& actors, Time now) {
-        const auto ownCar = PED::GET_VEHICLE_PED_IS_USING(player, FALSE);
-        if (auto it = holds.find(ownCar); it != holds.end()) {
-            it->second.release(ownCar);
-            holds.erase(it);
+    bool apply() {
+        // Leave the game's time lock alone. Never accelerate the player
+        // until the world really is running at the requested rate.
+        if (*clock.script != 1.f && *clock.script != slow) return false;
+        if (*clock.script == 1.f) {
+            MISC::SET_TIME_SCALE(slow);
+            ownsWorld = *clock.script == slow;
         }
-        const Ped opponent = PED::IS_PED_IN_MELEE_COMBAT(player) ? PED::GET_MELEE_TARGET_FOR_PED(player) : Ped{};
-        if (opponent.valid() && opponent != punching) {
-            if (auto it = holds.find(opponent); it != holds.end() && exists(opponent)) {
-                it->second.thaw(opponent);
-                it->second.movingUntil = now + 140;
-            }
-        }
-        punching = opponent;
-        if (now < nextScan) return;
-        nextScan = now + 70;
-        for (auto& [p, a] : actors) {
-            if (now - a.lastSeen > 600 || !exists(p) || p == player) continue;
-            const auto car = PED::GET_VEHICLE_PED_IS_USING(p, FALSE);
-            if (exists(car) && car != ownCar) {
-                auto& traffic = holds[car];
-                traffic.seen = now;
-                traffic.pin(car, now);
-            }
-            if (car.valid()) continue;
-            auto& hold = holds[p];
-            hold.seen = now;
-            const int hp = ENTITY::GET_ENTITY_HEALTH(p);
-            if (hp < hold.health) {
-                hold.thaw(p);
-                hold.movingUntil = now + 125;
-            }
-            hold.health = hp;
-            if (hp > 0 && now >= hold.movingUntil) {
-                if (!hold.blocked && !PED::_GET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p)) {
-                    PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p, TRUE);
-                    hold.blocked = true;
-                }
-                if (!a.injury.hurt() && !PED::IS_PED_RAGDOLL(p) && now >= hold.nextStand) {
-                    TASK::TASK_STAND_STILL(p, 1000);
-                    hold.nextStand = now + 850;
-                }
-                PED::SET_PED_MOVE_RATE_OVERRIDE(p, .01f);
-                hold.slowed = true;
-            }
-            hold.pin(p, now);
-        }
-        for (auto it = holds.begin(); it != holds.end();) {
-            if (it->second.seen == now) { ++it; continue; }
-            it->second.release(it->first);
-            it = holds.erase(it);
-        }
+        if (!ownsWorld || *clock.effective != slow) return false;
+        const float rate = localRate();
+        if (rate == 1.f) {
+            localRate(playerRate);
+            ownsPlayer = localRate() == playerRate;
+        } else if (rate != playerRate) return false;
+        return ownsPlayer;
     }
 
-    bool fire(Ped player, Time now, bool pressed) {
-        if (!PED::IS_PED_ON_FOOT(player) || !WEAPON::IS_PED_ARMED(player, 6)) {
-            triggerDown = false;
-            return false;
-        }
-        const auto gun = equippedWeapon(player);
-        if (!gun || gun == unarmed) return false;
-        PLAYER::DISABLE_PLAYER_FIRING(static_cast<Any>(PLAYER::GET_PLAYER_INDEX()), TRUE);
-        const bool pull = pressed && !triggerDown;
-        triggerDown = pressed;
-        if (!pull || now < nextShot || rounds.size() >= 24 || PED::IS_PED_SHOOTING(player)) return false;
-        const auto type = WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON(player, gun);
-        const int ammo = type ? WEAPON::GET_PED_AMMO_BY_TYPE(player, type) : 0;
-        if (ammo <= 0) return false;
-
-        const auto camera = CAM::GET_GAMEPLAY_CAM_COORD();
-        const auto end = add(camera, scale(aim(player, camera), 100.f));
-        Contact point;
-        const auto sight = probe(player, camera, end, point);
-        if (sight == Trace::Unknown) return false;
-        const auto destination = sight == Trace::Hit ? point.point : end;
-        const auto center = pos(player);
-        auto origin = PED::GET_PED_BONE_COORDS(player, static_cast<int>(tag("skel_r_hand")), Vector3{});
-        if (!(distance2(origin, center) < 3.f) || distance2(origin, {}) < .001f)
-            origin = add(center, {0,0,.5f});
-        const float length = std::sqrt(distance2(origin, destination));
-        if (!(length > .01f && length < 150.f)) return false;
-        const auto forward = scale(sub(destination, origin), 1.f/length);
-        rounds.push_back({origin, forward, gun, now, 0, std::min(.2f, length)});
-        WEAPON::SET_PED_AMMO_BY_TYPE(player, type, ammo-1, 0);
-        nextShot = now + 160;
-        return true;
-    }
-
-    void travel(Ped player, Actors& actors, Time now) {
-        std::erase_if(rounds, [&](Round& round) {
-            const float distance = round.traveled(now);
-            if (distance + .00001f >= round.nextProbe) {
-                Contact contact;
-                const auto hit = probe(player, round.at(round.checked), round.at(distance), contact);
-                if (hit == Trace::Hit) {
-                    const auto e = contact.entity;
-                    if (auto it = holds.find(e); it != holds.end() && exists(e)) {
-                        it->second.thaw(e);
-                        it->second.movingUntil = now + 140;
-                    }
-                    if (auto it = actors.find(e); it != actors.end()) {
-                        it->second.impactAt = now;
-                        it->second.impactWeapon = round.weapon;
-                    }
-                    // Strike only the segment that the visible projectile reached.
-                    const auto before = add(contact.point, scale(round.forward, -.09f));
-                    const auto after = add(contact.point, scale(round.forward, .15f));
-                    MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(before, after, 45, TRUE, round.weapon, player,
-                                                           TRUE, 300.f, FALSE);
-                    return true;
-                }
-                if (hit == Trace::Miss) round.checked = distance;
-                round.nextProbe = distance + .2f;
-            }
-            if (distance >= 100.f) return true;
-            tracer(round, distance);
-            return false;
-        });
-    }
 public:
+    void connect(Timing timing) {
+        stop();
+        clock = timing;
+    }
     bool enabled() const { return active; }
+
     void stop() {
-        for (auto& [entity, state] : holds) state.release(entity);
-        holds.clear();
-        rounds.clear();
-        active = triggerDown = false;
-        punching = {};
-        nextScan = nextShot = 0;
+        if (!active) return;
+        active = false;
+        if (ownsPlayer && localRate() == playerRate) localRate(1.f);
+        if (ownsWorld && *clock.script == slow) MISC::SET_TIME_SCALE(1.f);
+        if (savedStep != 0.f) clock.replaceStep(fineStep, savedStep);
+        savedStep = 0.f;
+        ownsWorld = ownsPlayer = false;
     }
+
     void toggle() {
-        if (active) stop();
-        else active = true;
-        showNotification(active ? "Superhero on" : "Superhero off");
+        if (active) {
+            stop();
+            showNotification("Superhero off");
+            return;
+        }
+        if (!clock.minimum) {
+            showNotification("Superhero unavailable on this build");
+            return;
+        }
+        const float step = std::atomic_ref<float>(*clock.minimum).load();
+        if (*clock.script != 1.f || *clock.effective != 1.f || localRate() != 1.f ||
+            !(step > 0.f && step <= 0.034f)) {
+            showNotification("Superhero unavailable. Check Focus or other time effects.");
+            return;
+        }
+        // A 1/30 s lower bound would consume the entire slow frame.
+        // Leave smaller existing steps alone, and restore only our own change.
+        if (step > fineStep) {
+            if (!clock.replaceStep(step, fineStep)) {
+                showNotification("Superhero unavailable. Timer changed.");
+                return;
+            }
+            savedStep = step;
+        }
+        active = true;
+        update();
+        if (active) showNotification("Superhero on  /  5% world speed");
     }
-    bool update(Ped player, Actors& actors, Time now, bool pressed) {
-        if (!active) return false;
-        restrain(player, actors, now);
-        travel(player, actors, now);
-        return fire(player, now, pressed);
+
+    void update() {
+        if (!active) return;
+        const float step = std::atomic_ref<float>(*clock.minimum).load();
+        if (!(step > 0.f && step <= fineStep) || !apply()) {
+            stop();
+            showNotification("Superhero off. Game timing changed.");
+        }
     }
 };
 }

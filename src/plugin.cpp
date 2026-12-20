@@ -1,5 +1,6 @@
 #include "law.hpp"
 #include "superhero.hpp"
+#include "story.hpp"
 
 #include <string>
 
@@ -13,18 +14,12 @@ bool toggleRequested = false;
 Time lastFire = 0;
 Hash lastGun = 0;
 Ped active{};
-Time nextNearby = 0, nextFlow = 0, nextCleanup = 0;
-bool freeRoam = false;
+Time nextNearby = 0, nextCleanup = 0;
+StoryGate story;
 
-void readSettings() {
-    wchar_t file[MAX_PATH]{};
-    const DWORD n = GetModuleFileNameW(GetModuleHandleW(L"ViceHook.dll"), file, MAX_PATH);
-    if (!n || n >= MAX_PATH) return;
-    std::wstring path(file);
-    path.resize(path.find_last_of(L"\\/") + 1);
-    path += L"GTAVIRealism.ini";
+void readSettings(const wchar_t* path) {
     auto get = [&](const wchar_t* key, int fallback, int low = 0, int high = 1) {
-        return std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Realism", key, fallback, path.c_str())), low, high);
+        return std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Realism", key, fallback, path)), low, high);
     };
     settings.witnesses = get(L"Witnesses", 1) != 0;
     settings.radio = get(L"Radio", 1) != 0;
@@ -63,6 +58,7 @@ void reset() {
     for (auto& [p, a] : actors) a.release(p);
     actors.clear();
     active = {};
+    story = {};
     nextNearby = nextCleanup = 0;
 }
 
@@ -80,37 +76,37 @@ void observe(Ped p, Time now) {
     }
 }
 
-void update(Ped player, Time now) {
+// Sampling follows the player, even at 5% world speed. Injuries, tasks
+// and police reports follow the game's clock.
+void update(Ped player, Time sample, Time now) {
     auto& s = settings;
-    if (s.superhero) blockGameKey(s.heroKey);
     if (toggleRequested) {
         toggleRequested = false;
         power.toggle();
-        nextNearby = 0;
-    }
-    const bool nativeShot = PED::IS_PED_SHOOTING(player) != FALSE;
-    if (nativeShot) {
-        lastFire = now;
+    } else power.update();
+    if (!s.usesActors()) return;
+    const bool nativeShot = (s.injuries || s.lawEnabled()) && PED::IS_PED_SHOOTING(player) != FALSE;
+    if (s.injuries && nativeShot) {
+        lastFire = sample;
         lastGun = equippedWeapon(player);
     }
     const Ped target = targetPed();
-    if (target.valid()) observe(target, now);
-    if (now >= nextNearby) {
+    if (target.valid()) observe(target, sample);
+    if (sample >= nextNearby && (s.injuries || s.lawEnabled() || target.valid())) {
         std::array<Ped,512> list{};
         const auto count = nearby(player, list);
         for (size_t i = 0; i < count; ++i) {
-            if (list[i] != player && list[i].valid()) observe(list[i], now);
+            if (list[i] != player && list[i].valid()) observe(list[i], sample);
         }
-        nextNearby = now + (target.valid() || nativeShot || power.enabled() ? 170 : 350);
+        nextNearby = sample + (target.valid() || nativeShot ? 170 : 350);
     }
-    const bool launched = power.enabled() && power.update(player, actors, now, hero::triggerPressed());
-    const bool fired = nativeShot || launched;
     for (auto& [p, a] : actors) {
-        if (now - a.lastSeen > 650 && !a.injury.wake && !a.injury.bleedUntil) continue;
-        if (a.yielded && now - a.lastAim > 3500) a.yielded = false;
-        if (p != target && now < a.nextHealthCheck && !a.postKnockoutHealth &&
+        if (sample - a.lastSeen > 650 && !a.injury.wake && !a.injury.bleedUntil) continue;
+        if (a.yielded && sample - a.lastAim > 3500) a.yielded = false;
+        if (!s.injuries && !a.isolated) continue;
+        if (p != target && sample < a.nextHealthCheck && !a.postKnockoutHealth &&
             !(a.injury.bleedUntil && now >= a.injury.bleedUntil)) continue;
-        a.nextHealthCheck = now + 130;
+        a.nextHealthCheck = sample + 130;
         if (!exists(p)) continue;
         if ((a.isolated || (a.injury.arm && s.arms)) && !a.injury.wake && living(p) &&
             PED::IS_PED_RUNNING_MOBILE_PHONE_TASK(p, FALSE) && PED::IS_PED_ON_FOOT(p))
@@ -123,11 +119,8 @@ void update(Ped player, Time now) {
         if (hp < a.health && a.health > 0 && !a.injury.wake &&
             ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED(p) && !PED::IS_PED_IN_MELEE_COMBAT(p)) {
             Hash weapon = 0;
-            if (a.impactAt && now - a.impactAt <= 400) {
-                weapon = a.impactWeapon;
-                a.impactAt = 0;
-            } else if (lastFire && now - lastFire <= 350 &&
-                       ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(p, player, FALSE, FALSE)) {
+            if (lastFire && sample - lastFire <= 350 &&
+                ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(p, player, FALSE, FALSE)) {
                 weapon = lastGun;
             } else if (hp <= 0 && PED::GET_PED_SOURCE_OF_DEATH(p) == player) {
                 const Hash cause = PED::GET_PED_CAUSE_OF_DEATH(p);
@@ -137,57 +130,64 @@ void update(Ped player, Time now) {
             a.health = ENTITY::GET_ENTITY_HEALTH(p);
         } else a.health = hp;
     }
-    if (s.intimidation && target.valid() && living(target) && WEAPON::IS_PED_ARMED(player, 6)) {
+    if (s.intimidation && actors.contains(target) && living(target) && WEAPON::IS_PED_ARMED(player, 6)) {
         const float meters = s.distanceCm / 100.f;
         if (distance2(pos(player), pos(target)) <= meters * meters)
-            confront(player, target, actors.at(target), actors, now, s);
+            confront(player, target, actors.at(target), actors, sample, now, s);
     }
-    if (s.witnesses || s.radio || s.cars || s.sounds || s.intervene)
-        law.update(player, target, actors, now, s, fired);
-    if (now >= nextCleanup) {
+    if (s.lawEnabled())
+        law.update(player, target, actors, sample, now, s, nativeShot);
+    if (sample >= nextCleanup) {
         std::erase_if(actors, [&](const auto& entry) {
             const Actor& a = entry.second;
+            // Recent, healthy handles are already checked by the sampler.
+            if (sample - a.lastSeen <= 650 && a.health > 0) return false;
             if (!exists(entry.first)) return true;
-            if (ENTITY::IS_ENTITY_DEAD(entry.first)) return a.health <= 0 || now - a.lastSeen > 650;
-            return !a.injury.hurt() && !a.yielded && !a.isolated && now - a.lastSeen > 15000;
+            if (ENTITY::IS_ENTITY_DEAD(entry.first)) return a.health <= 0 || sample - a.lastSeen > 650;
+            return !a.injury.hurt() && !a.yielded && !a.isolated && sample - a.lastSeen > 15000;
         });
-        nextCleanup = now + 1500;
+        nextCleanup = sample + 1500;
     }
 }
 
-void script() {
+void run() {
+    if (!settings.enabled()) {
+        logLine("GTA VI Realism 0.3: all features off. Script stopped before gameplay checks.");
+        return;
+    }
     if (getGameVersion() != 1794606036 || !nativeExists(0x8173B594DC070A03ull) ||
         !nativeExists(0x42615B6328A69F09ull) || !nativeExists(0xC6E004E4798B2EC7ull)) {
         showNotification("GTA VI Realism requires Xbox Series 1.0.2.1.");
         return;
     }
-    readSettings();
-    if (settings.shotgun && !limbs::connect(reinterpret_cast<uintptr_t>(getGameBase())))
+    if (settings.injuries && settings.shotgun && !limbs::connect(reinterpret_cast<uintptr_t>(getGameBase())))
         logLine("GTA VI Realism: unsupported limb effect layout. Shotgun effects disabled.");
-    keyboardHandlerRegister(onKey);
-    showNotification("GTA VI Realism 0.2  /  Made By Rofus");
-    uint32_t previous = static_cast<uint32_t>(MISC::GET_GAME_TIMER());
+    if (settings.superhero && nativeExists(0xAF7AB7A9697D509Full) &&
+        nativeExists(0x3D2CC1941DB023F0ull) && nativeExists(0xB916583434FD0762ull))
+        power.connect(hero::Timing::locate(reinterpret_cast<uintptr_t>(getGameBase())));
+    if (settings.superhero) keyboardHandlerRegister(onKey);
+    showNotification("GTA VI Realism 0.3  /  Made By Rofus");
+    uint32_t previous = 0;
     Time now = 1;
     for (;;) {
+        if (settings.superhero) blockGameKey(settings.heroKey);
+        if (!settings.usesActors() && !power.enabled() && !toggleRequested) {
+            scriptWait(0);
+            continue;
+        }
         const auto game = static_cast<uint32_t>(MISC::GET_GAME_TIMER());
-        now += std::min(game - previous, 500u);
+        if (previous) now += std::min(game - previous, 500u);
         previous = game;
         const auto player = PLAYER::PLAYER_PED_ID();
         const bool ready = !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && !STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS()
             && living(player) && protagonist(player);
         if (!ready || player != active) {
             if (active.valid()) reset();
-            freeRoam = false;
-            nextFlow = 0;
             if (ready) active = player;
         }
-        if (ready && now >= nextFlow) {
-            VhFlow flow{};
-            if (getFlowState(&flow)) freeRoam = flow.running && flow.ticking && !flow.busy;
-            nextFlow = now + 1300;
-        }
-        if (ready && freeRoam && CAM::IS_SCREEN_FADED_IN() && CAM::IS_GAMEPLAY_CAM_RENDERING())
-            update(player, now);
+        const Time sample = GetTickCount64();
+        if (ready && CAM::IS_SCREEN_FADED_IN() && CAM::IS_GAMEPLAY_CAM_RENDERING() && story.freeRoam(sample))
+            update(player, sample, now);
         else {
             law.reset();
             if (power.enabled()) power.stop();
@@ -195,6 +195,17 @@ void script() {
         }
         scriptWait(0);
     }
+}
+
+void script() {
+    wchar_t file[MAX_PATH]{};
+    const DWORD n = GetModuleFileNameW(GetModuleHandleW(L"ViceHook.dll"), file, MAX_PATH);
+    if (!n || n >= MAX_PATH) return;
+    std::wstring path(file);
+    path.resize(path.find_last_of(L"\\/") + 1);
+    path += L"GTAVIRealism.ini";
+    readSettings(path.c_str());
+    run();
 }
 }
 }
@@ -204,7 +215,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         scriptRegister(module, realism::script);
         unloadHandlerRegister(module, realism::reset);
     } else if (reason == DLL_PROCESS_DETACH && !reserved) {
-        keyboardHandlerUnregister(realism::onKey);
+        if (realism::settings.superhero) keyboardHandlerUnregister(realism::onKey);
         scriptUnregister(module);
     }
     return TRUE;

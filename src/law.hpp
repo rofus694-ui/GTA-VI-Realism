@@ -38,12 +38,12 @@ class Law {
         guarding = true;
     }
 
-    void patrol(const Actors& actors, Time now) {
+    void patrol(const Actors& actors, Time sample, Time now) {
         if (now >= investigateUntil) return;
         float best = 140.f * 140.f;
         Ped patrolOfficer{};
         for (auto& [p, a] : actors) {
-            if (!a.police || a.injury.hurt() || a.yielded || now - a.lastSeen > 500 ||
+            if (!a.police || a.injury.hurt() || a.yielded || sample - a.lastSeen > 500 ||
                 !living(p) || PED::IS_PED_IN_COMBAT(p, owner) || !PED::IS_PED_ON_FOOT(p)) continue;
             const float distance = distance2(pos(p), shotLocation);
             if (distance < best) {
@@ -58,15 +58,21 @@ class Law {
         }
     }
 
-    void assist(const Actors& actors, Time now, int wanted) {
-        if (wanted || guarding || now < nextAssist || PED::IS_PED_SHOOTING(owner)) return;
+    void assist(const Actors& actors, Time sample, Time now, int wanted) {
+        if (wanted || guarding || now < nextAssist) return;
+        // Check the cached officer list before querying each civilian's
+        // combat state. Most crowds have nobody who could intervene.
+        if (std::none_of(actors.begin(), actors.end(), [sample](const auto& entry) {
+            const auto& a = entry.second;
+            return a.police && sample - a.lastSeen <= 450 && !a.yielded && !a.injury.hurt();
+        })) return;
         for (auto& [aggressor, a] : actors) {
-            if (a.police || now - a.lastSeen > 450 || !living(aggressor) ||
+            if (a.police || sample - a.lastSeen > 450 || !living(aggressor) ||
                 !PED::IS_PED_IN_COMBAT(aggressor, owner) ||
                 !ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(owner, aggressor, FALSE, FALSE) ||
                 ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(aggressor, owner, FALSE, FALSE)) continue;
             for (auto& [p, other] : actors) {
-                if (!other.police || now - other.lastSeen > 450 || !living(p) ||
+                if (!other.police || sample - other.lastSeen > 450 || !living(p) ||
                     other.injury.hurt() || other.yielded || PED::IS_PED_IN_COMBAT(p, owner)) continue;
                 if (sees(p, aggressor, distance2(pos(p), pos(aggressor)))) {
                     TASK::TASK_COMBAT_PED(p, aggressor, 0, 0, 0, 0);
@@ -83,7 +89,7 @@ public:
         *this = {};
     }
 
-    void update(Ped player, Ped target, Actors& actors, Time now, const Settings& s, bool fired) {
+    void update(Ped player, Ped target, Actors& actors, Time sample, Time now, const Settings& s, bool fired) {
         owner = player;
         const int wanted = PLAYER::GET_PLAYER_WANTED_LEVEL(player);
         if (previousWanted < 0) previousWanted = wanted;
@@ -91,9 +97,9 @@ public:
             auto it = actors.find(p);
             return living(p) && (it == actors.end() || it->second.injury.canCall(s));
         };
-        const bool newBurst = fired && (!lastShot || now - lastShot > 400);
+        const bool newBurst = fired && (!lastShot || sample - lastShot > 400);
         if (fired) {
-            lastShot = now;
+            lastShot = sample;
             shotPending = true;
             shotLocation = pos(player);
         }
@@ -107,9 +113,9 @@ public:
             vehicles = {};
             vehicleSession = false;
         }
-        if (now >= nextSurvey || newBurst || (target.valid() && !guarding && previousWanted == 0 && wanted > 0)) {
-            nextSurvey = now + 140;
-            const bool recentShot = lastShot && now - lastShot < 800;
+        if (sample >= nextSurvey || newBurst || (target.valid() && !guarding && previousWanted == 0 && wanted > 0)) {
+            nextSurvey = sample + 140;
+            const bool recentShot = lastShot && sample - lastShot < 800;
             const auto victim = actors.find(target);
             const auto origin = pos(player);
             const bool threat = victim != actors.end() && living(target) &&
@@ -123,7 +129,7 @@ public:
             bool civilian = false, listener = false, police = false;
             if (threat || recentShot || model || guarding) {
                 for (auto& [p, a] : actors) {
-                    if (now - a.lastSeen > 600 || !living(p)) continue;
+                    if (sample - a.lastSeen > 600 || !living(p)) continue;
                     const float d2 = distance2(origin, pos(p));
                     const bool identified = sees(p, player, d2);
                     if (model && a.police && identified && !a.injury.wake)
@@ -158,8 +164,8 @@ public:
                 nextCall = now + 7000;
             }
             shotPending = false;
-            if (s.sounds && (!wanted || guarding)) patrol(actors, now);
-            if (s.intervene) assist(actors, now, wanted);
+            if (s.sounds && (!wanted || guarding)) patrol(actors, sample, now);
+            if (s.intervene && !fired) assist(actors, sample, now, wanted);
         }
         if (guarding) {
             deferred = std::max(deferred, wanted);

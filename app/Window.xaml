@@ -119,6 +119,7 @@
         <Button Name="Apply" DockPanel.Dock="Right" Background="#FF9D8F" Foreground="#251B27" MinWidth="152"/>
         <Button Name="Uninstall" DockPanel.Dock="Right" Content="Uninstall" Margin="0,0,10,0"/>
         <Button Name="Defaults" Content="Reset settings" Background="Transparent" Foreground="#D8CFE2" Padding="3,10"/>
+        <Button Name="Disable" Content="Disable all" Background="Transparent" Foreground="#D8CFE2" Padding="14,10"/>
       </DockPanel>
     </StackPanel>
   </Grid>

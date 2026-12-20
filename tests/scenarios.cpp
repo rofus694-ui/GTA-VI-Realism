@@ -43,9 +43,13 @@ int main() {
     settings.cars = false;
     auto tick = [&](int time, Ped target, bool shot) {
         for (auto& [p, a] : nearby) a.lastSeen = time;
-        law.update(player, target, nearby, time, settings, shot);
+        law.update(player, target, nearby, time, time, settings, shot);
     };
+    settings.intervene = true;
     nearby[civilian] = {};
+    tick(1, {}, false); // no patrol, so no combat queries for the crowd
+    settings.intervene = false;
+    law.reset();
     seesPlayer[2] = true;
     tick(1, civilian, false);
     assert(disabled);
@@ -85,5 +89,18 @@ int main() {
     assert(inquiries == 1 && disabled);
     tick(26500, {}, false);
     assert(!wanted && !disabled);
+    // At 5% speed a recent witness must still count, and five real
+    // seconds must not expire an officer's five game-second radio call.
+    law.reset();
+    seesPlayer[4] = true;
+    nearby[second].lastSeen = 50000;
+    law.update(player, second, nearby, 50000, 30000, settings, true);
+    assert(disabled);
+    nearby[second].lastSeen = 55000;
+    law.update(player, {}, nearby, 55000, 30250, settings, false);
+    assert(disabled && !wanted);
+    nearby[second].lastSeen = 150000;
+    law.update(player, {}, nearby, 150000, 35000, settings, false);
+    assert(!disabled && wanted == 3 && alerts == 2);
     std::puts("Isolated hold-up, visual witnesses, anonymous shots, interrupted radio and existing chase passed.");
 }

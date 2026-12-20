@@ -77,9 +77,8 @@ struct Actor {
     Time lastSeen = 0, lastAim = 0, nextSurrender = 0, nextFlee = 0, nextHealthCheck = 0;
     bool yielded = false, blockedWeapons = false, slowed = false;
     bool isolated = false;
-    Time nextGasp = 0, impactAt = 0;
+    Time nextGasp = 0;
     uint64_t removed = 0;
-    Hash impactWeapon = 0;
     int postKnockoutHealth = 0;
     void release(Ped p) {
         if (!living(p)) return;
@@ -224,14 +223,14 @@ inline void updateInjury(Ped player, Ped p, Actor& a, Time now, const Settings& 
 }
 
 inline void confront(Ped player, Ped p, Actor& a, const Actors& actors,
-                     Time now, const Settings& s) {
+                     Time sample, Time now, const Settings& s) {
     if (a.injury.wake || a.injury.bleedUntil || !PED::IS_PED_ON_FOOT(p)) return;
-    if (!a.lastAim || now - a.lastAim > 3500) {
+    if (!a.lastAim || sample - a.lastAim > 3500) {
         int members = 1;
         const Entity group = PED::GET_PED_GROUP_INDEX(p);
         if (group.valid()) {
             for (const auto& [other, state] : actors) {
-                if (other != p && now - state.lastSeen < 500 && living(other) &&
+                if (other != p && sample - state.lastSeen < 500 && living(other) &&
                     PED::IS_PED_GROUP_MEMBER(other, group, FALSE) && ++members >= 4) break;
             }
         }
@@ -240,7 +239,7 @@ inline void confront(Ped player, Ped p, Actor& a, const Actors& actors,
         a.yielded = !resists(s, armed && a.injury.canCall(s), members, roll());
         a.nextSurrender = 0;
     }
-    a.lastAim = now;
+    a.lastAim = sample;
     if (a.yielded && now >= a.nextSurrender) {
         unarm(p);
         TASK::TASK_HANDS_UP(p, 3000, player, -1, 0);

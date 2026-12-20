@@ -25,6 +25,10 @@ cl %FLAGS% /DVICEHOOK_BUILDING /I"%VICE_SDK%\inc" tests\power.cpp /Fobuild\power
 if errorlevel 1 exit /b 1
 build\power.exe
 if errorlevel 1 exit /b 1
+cl %FLAGS% /DVICEHOOK_BUILDING /I"%VICE_SDK%\inc" tests\idle.cpp /Fobuild\idle.obj /Febuild\idle.exe
+if errorlevel 1 exit /b 1
+build\idle.exe
+if errorlevel 1 exit /b 1
 set "NET=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319"
 "%NET%\csc.exe" /nologo /platform:x64 /target:winexe /optimize+ /utf8output /codepage:65001 /out:build\RealismConfigurator.exe /r:"%NET%\WPF\PresentationFramework.dll" /r:"%NET%\WPF\PresentationCore.dll" /r:"%NET%\WPF\WindowsBase.dll" /r:System.Xaml.dll /r:System.Windows.Forms.dll /resource:app\Window.xaml,Window.xaml /resource:build\GTAVIRealism.asi,GTAVIRealism.asi /resource:"%VICE_RUNTIME%",ViceHook.dll app\Configurator.cs
 if errorlevel 1 exit /b 1

@@ -30,6 +30,10 @@ struct Settings {
     int group = 50;
     int fatality = 70;
     int unconscious = 30;
+
+    bool lawEnabled() const { return witnesses || radio || cars || sounds || intervene; }
+    bool usesActors() const { return lawEnabled() || intimidation || injuries; }
+    bool enabled() const { return usesActors() || superhero; }
 };
 
 // A pending report belongs to one observer. Losing sight doesn't stop a call.
