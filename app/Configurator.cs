@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Automation;
 using System.Windows.Markup;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Forms = System.Windows.Forms;
@@ -37,17 +38,17 @@ internal sealed class Configurator
         rows = (StackPanel)window.FindName("Rows");
         status = (TextBlock)window.FindName("Status");
         apply = (Button)window.FindName("Apply");
-        foreach (var name in new[] {"Law", "Fear", "Damage"}) {
+        foreach (var name in new[] {"Law", "Fear", "Damage", "Hero"}) {
             var choice = (RadioButton)window.FindName(name);
             choice.Checked += delegate {
-                tab = choice.Name == "Law" ? 0 : choice.Name == "Fear" ? 1 : 2;
+                tab = choice.Name == "Law" ? 0 : choice.Name == "Fear" ? 1 : choice.Name == "Damage" ? 2 : 3;
                 Display();
             };
         }
         ((Button)window.FindName("Defaults")).Click += delegate {
             values.Clear();
             Display();
-            status.Text = "Defaults selected. Apply to save them.";
+            status.Text = "All tabs reset. Save to apply the defaults.";
         };
         ((Button)window.FindName("Browse")).Click += delegate {
             using (var picker = new Forms.FolderBrowserDialog()) {
@@ -71,7 +72,7 @@ internal sealed class Configurator
     void Buttons()
     {
         bool installed = File.Exists(At(Plugin));
-        apply.Content = installed ? "Save & update" : "Install mod";
+        apply.Content = installed ? "Save changes" : "Install mod";
         ((Button)window.FindName("Uninstall")).IsEnabled = installed;
     }
     void SelectFolder(string path)
@@ -81,8 +82,8 @@ internal sealed class Configurator
         field.Text = path;
         field.ToolTip = path;
         values.Clear();
-        status.Text = "Alpha 0.1  ·  Story Mode 1.0.2.1  ·  Close the game before installing or updating.";
-        if (!Directory.Exists(folder)) status.Text = "Choose your VODKA mods folder with Browse.";
+        status.Text = "Alpha 0.2   ·   Story Mode 1.0.2.1   ·   Close the game before applying changes.";
+        if (!Directory.Exists(folder)) status.Text = "Click Change folder to select your VODKA mods folder.";
         Run(delegate {
             if (File.Exists(At(Config))) {
                 foreach (var line in File.ReadAllLines(At(Config))) {
@@ -101,7 +102,7 @@ internal sealed class Configurator
         return (Brush)new BrushConverter().ConvertFromString(hex);
     }
 
-    void Row(string title, string description, FrameworkElement control)
+    void Row(string title, string description, FrameworkElement control, bool enabled = true)
     {
         var grid = new DockPanel();
         control.Margin = new Thickness(14, 0, 0, 0);
@@ -109,12 +110,14 @@ internal sealed class Configurator
         DockPanel.SetDock(control, Dock.Right);
         grid.Children.Add(control);
         var label = new StackPanel {VerticalAlignment=VerticalAlignment.Center};
-        label.Children.Add(new TextBlock {Text=title, FontSize=15, FontWeight=FontWeights.SemiBold});
-        label.Children.Add(new TextBlock {Text=description, TextWrapping=TextWrapping.Wrap, FontSize=12.5,
-            Foreground=BrushOf("#C7BFD4"), Margin=new Thickness(0,2,0,0)});
+        label.Children.Add(new TextBlock {Text=title, FontSize=14, FontWeight=FontWeights.SemiBold});
+        if (description.Length > 0) label.Children.Add(new TextBlock {Text=description, TextWrapping=TextWrapping.Wrap,
+            FontSize=12, Foreground=BrushOf("#C7BFD4"), Margin=new Thickness(0,1,0,0)});
         grid.Children.Add(label);
-        rows.Children.Add(new Border {Background=BrushOf("#231F30"), CornerRadius=new CornerRadius(8),
-            Margin=new Thickness(0,0,0,5), Padding=new Thickness(16,7,16,7), Child=grid});
+        int spacing = tab == 2 ? 5 : 7;
+        rows.Children.Add(new Border {BorderBrush=BrushOf("#35303F"), IsEnabled=enabled, Opacity=enabled ? 1 : .45,
+            BorderThickness=new Thickness(0, rows.Children.Count == 0 ? 0 : 1, 0, 0),
+            Padding=new Thickness(0,spacing,0,spacing), Child=grid});
     }
 
     int Read(string key, int fallback, int low, int high)
@@ -123,13 +126,17 @@ internal sealed class Configurator
         if (!values.TryGetValue(key, out n)) n = fallback;
         return values[key] = Math.Max(low, Math.Min(high, n));
     }
-    void Toggle(string key, string title, string hint, bool on = true)
+    void Toggle(string key, string title, string hint, bool on = true, bool enabled = true)
     {
         var box = new CheckBox {IsChecked=Read(key, on ? 1 : 0, 0, 1) == 1};
-        box.Click += delegate { values[key] = box.IsChecked == true ? 1 : 0; };
-        Row(title, hint, box);
+        box.Click += delegate {
+            values[key] = box.IsChecked == true ? 1 : 0;
+            if (key == "Superhero" || key == "Intimidation" || key == "Injuries" ||
+                key == "Sounds" || key == "Cars" || key == "Radio") Display(false);
+        };
+        Row(title, hint, box, enabled);
     }
-    void Range(string key, string title, string hint, int low, int high, int step, int initial, string unit)
+    void Range(string key, string title, string hint, int low, int high, int step, int initial, string unit, bool enabled = true)
     {
         var panel = new StackPanel {Orientation=Orientation.Horizontal, VerticalAlignment=VerticalAlignment.Center};
         var number = new TextBlock {Width=66, FontWeight=FontWeights.SemiBold, TextAlignment=TextAlignment.Center,
@@ -150,32 +157,80 @@ internal sealed class Configurator
         panel.Children.Add(minus);
         panel.Children.Add(number);
         panel.Children.Add(plus);
-        Row(title,hint,panel);
+        Row(title,hint,panel,enabled);
     }
-    void Display()
+
+    static bool ValidKey(int vk)
+    {
+        return (vk >= 0x71 && vk <= 0x7B) ||
+            (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9');
+    }
+
+    void Hotkey(bool enabled)
+    {
+        int vk = Read("HeroKey",0x71,0,255);
+        if (!ValidKey(vk)) vk = values["HeroKey"] = 0x71;
+        var button = new Button {MinWidth=130, Padding=new Thickness(12,7,12,7), Foreground=BrushOf("#FFC19E")};
+        bool listening = false;
+        Action finish = delegate {
+            listening = false;
+            button.Content = vk >= 0x71 ? "F" + (vk - 0x6F) : ((char)vk).ToString();
+        };
+        finish();
+        button.Click += delegate {
+            button.Focus();
+            listening = true;
+            button.Content = "Press a key…";
+        };
+        button.LostKeyboardFocus += delegate { finish(); };
+        button.PreviewKeyDown += delegate(object sender, KeyEventArgs e) {
+            if (!listening || e.Key == Key.Tab) return;
+            if (e.Key == Key.Escape) { e.Handled = true; finish(); return; }
+            if (Keyboard.Modifiers != ModifierKeys.None) return;
+            e.Handled = true;
+            int choice = KeyInterop.VirtualKeyFromKey(e.Key == Key.System ? e.SystemKey : e.Key);
+            if (!ValidKey(choice)) { button.Content = "Try another key"; return; }
+            vk = values["HeroKey"] = choice;
+            finish();
+        };
+        Row("Toggle key","Click the key, then press a letter, number or F2–F12. Esc cancels.",button,enabled);
+    }
+    void Display(bool scrollToTop = true)
     {
         rows.Children.Clear();
-        ((ScrollViewer)window.FindName("Scroll")).ScrollToTop();
+        if (scrollToTop) ((ScrollViewer)window.FindName("Scroll")).ScrollToTop();
         if (tab == 0) {
-            Toggle("Witnesses","Isolated robberies","Suppress new reports from a lone victim during a close hold-up.");
-            Toggle("Sounds","Anonymous gunshots","Direct a nearby patrol to the sound when nobody saw the shooter.");
-            Range("Hearing","Hearing range","Maximum distance for a sound-only witness.",10,120,5,65," m");
-            Toggle("Radio","Officer radio delay","Give each officer time to report a new incident.");
-            Range("Delay","Report time","Applies to police radio and vehicle sightings.",1,15,1,5," s");
-            Toggle("Cars","Vehicle identification","Clear a new car sighting if every observer dies before reporting.");
-            Toggle("Intervene","Police intervention","Nearby officers can respond when an NPC attacks you first.",false);
+            Toggle("Witnesses","Isolated robberies","A lone victim flees without calling the police.");
+            Toggle("Sounds","Anonymous gunshots","Witnesses who only hear a shot report the location.");
+            Range("Hearing","Hearing range","",10,120,5,65," m",values["Sounds"] == 1);
+            Toggle("Radio","Police radio delay","Officers need time to call for backup.");
+            Toggle("Cars","Vehicle identification","Officers must finish reporting your car for police to remember it.");
+            Range("Delay","Time to report","Shared by radio calls and vehicle sightings.",1,15,1,5," s",
+                values["Radio"] == 1 || values["Cars"] == 1);
+            Toggle("Intervene","Police intervention","Officers can respond when an NPC attacks you first.",false);
         } else if (tab == 1) {
-            Toggle("Intimidation","Close-range surrender","Includes civilians, gang members and police officers.");
-            Range("DistanceCm","Intimidation distance","Aim at someone on foot inside this range.",50,500,25,100,"");
-            Range("Alone","Resistance in small groups","Chance for an armed NPC in a group of one to three to resist.",0,100,5,10,"%");
-            Range("Group","Resistance in larger groups","Chance per armed NPC in a group of four or more.",0,100,5,50,"%");
+            Toggle("Intimidation","Close-range surrender","Applies to civilians, gangs and police on foot.");
+            bool enabled = values["Intimidation"] == 1;
+            Range("DistanceCm","Aiming distance","",50,500,25,100,"",enabled);
+            Range("Alone","Resistance · 1–3 people","Chance an armed person resists when threatened.",0,100,5,10,"%",enabled);
+            Range("Group","Resistance · 4 or more","Each armed person gets one chance per encounter.",0,100,5,50,"%",enabled);
+        } else if (tab == 2) {
+            Toggle("Injuries","Persistent injuries","Keep each NPC's injuries until they despawn.");
+            bool enabled = values["Injuries"] == 1;
+            Toggle("Shotgun","Shotgun limb loss","Shotgun hits can remove the part of the arm or leg struck.",true,enabled);
+            Toggle("Neck","Neck wounds","Cause distress and bleeding for 10 seconds before death.",true,enabled);
+            Range("Fatality","Headshot fatality","",0,100,5,70,"%",enabled);
+            Range("Unconscious","Time unconscious","",5,120,5,30," s",enabled);
+            Toggle("Movement","Leg injuries","Two injured legs slow movement more than one.",true,enabled);
+            Toggle("Arms","Arm injuries","Restrict weapon use and phone calls.",true,enabled);
+            Toggle("Pain","Pain sounds","",true,enabled);
         } else {
-            Toggle("Injuries","Persistent injuries","Track injuries until the NPC despawns.");
-            Range("Fatality","Headshot fatality","Target chance for detected head hits. Some hits are instantly fatal.",0,100,5,70,"%");
-            Range("Unconscious","Time unconscious","Wake after a critical limb injury or a survived headshot.",5,120,5,30," s");
-            Toggle("Movement","Leg injuries","Slow movement further when both legs are hurt.");
-            Toggle("Arms","Arm injuries","Restrict weapon use and reporting while allowing flight.");
-            Toggle("Pain","Pain reactions","Let injured NPCs cry out when hit or waking up.");
+            Toggle("Superhero","Enable Superhero hotkey","Starts off in game. Press the key once to activate and again to resume.");
+            Hotkey(values["Superhero"] == 1);
+            Row("Move at normal speed","Nearby people and their vehicles freeze. Punches briefly release the target.",
+                new TextBlock {Text="On foot",Foreground=BrushOf("#FFBEA4")});
+            Row("Slow bullets","Tap fire for one visible shot. A round travels five meters in five seconds.",
+                new TextBlock {Text="1 m/s",Foreground=BrushOf("#FFBEA4")});
         }
     }
 
@@ -233,18 +288,19 @@ internal sealed class Configurator
         Directory.CreateDirectory(path);
         try {
             var ui = new Configurator(path);
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < 4; i++) {
                 ui.tab = i;
                 ui.Display();
             }
-            if (ui.values.Count != 17) throw new Exception("Missing setting");
+            if (ui.values.Count != 21 || ui.values["HeroKey"] != 0x71) throw new Exception("Missing setting");
             ui.values["Delay"] = 9;
+            ui.values["HeroKey"] = 0x76;
             ui.Install();
             if (new FileInfo(ui.At(Plugin)).Length < 1000 || new FileInfo(ui.At(Hook)).Length < 1000)
                 throw new Exception("Missing embedded plugin or runtime");
             File.WriteAllText(ui.At(Hook), "existing");
             ui.SelectFolder(path);
-            if (ui.values["Delay"] != 9) throw new Exception("Settings reload failed");
+            if (ui.values["Delay"] != 9 || ui.values["HeroKey"] != 0x76) throw new Exception("Settings reload failed");
             ui.Install();
             ui.Uninstall();
             if (File.Exists(ui.At(Plugin)) || File.ReadAllText(ui.At(Hook)) != "existing")
@@ -256,14 +312,18 @@ internal sealed class Configurator
             ((TextBlock)ui.window.FindName("Folder")).Text = @"%LOCALAPPDATA%\VODKA\mods";
             var content = (Grid)ui.window.Content;
             content.Background = ui.window.Background;
-            content.Measure(new Size(820,754));
-            content.Arrange(new Rect(0,0,820,754));
-            content.UpdateLayout();
-            var preview = new RenderTargetBitmap(820,754,96,96,PixelFormats.Pbgra32);
-            preview.Render(content);
-            var png = new PngBitmapEncoder();
-            png.Frames.Add(BitmapFrame.Create(preview));
-            using (var file = File.Create("build/preview.png")) png.Save(file);
+            foreach (var name in new[] {"Law", "Damage", "Hero"}) {
+                ((RadioButton)ui.window.FindName(name)).IsChecked = true;
+                content.Measure(new Size(790,660));
+                content.Arrange(new Rect(0,0,790,660));
+                content.UpdateLayout();
+                var preview = new RenderTargetBitmap(790,660,96,96,PixelFormats.Pbgra32);
+                preview.Render(content);
+                var png = new PngBitmapEncoder();
+                png.Frames.Add(BitmapFrame.Create(preview));
+                string pathName = name == "Law" ? "preview" : name;
+                using (var file = File.Create("build/" + pathName + ".png")) png.Save(file);
+            }
             return 0;
         } finally {
             foreach (var file in Directory.GetFiles(path)) File.Delete(file);

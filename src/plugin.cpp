@@ -1,4 +1,5 @@
 #include "law.hpp"
+#include "superhero.hpp"
 
 #include <string>
 
@@ -7,6 +8,10 @@ namespace {
 Settings settings;
 Actors actors;
 Law law;
+hero::Power power;
+bool toggleRequested = false;
+Time lastFire = 0;
+Hash lastGun = 0;
 Ped active{};
 Time nextNearby = 0, nextFlow = 0, nextCleanup = 0;
 bool freeRoam = false;
@@ -31,6 +36,11 @@ void readSettings() {
     settings.movement = get(L"Movement", 1) != 0;
     settings.arms = get(L"Arms", 1) != 0;
     settings.pain = get(L"Pain", 1) != 0;
+    settings.shotgun = get(L"Shotgun", 1) != 0;
+    settings.neck = get(L"Neck", 1) != 0;
+    settings.superhero = get(L"Superhero", 1) != 0;
+    const int key = get(L"HeroKey", VK_F2, 0, 255);
+    settings.heroKey = allowedKey(key) ? key : VK_F2;
     settings.delay = get(L"Delay", 5, 1, 15);
     settings.hearing = get(L"Hearing", 65, 10, 120);
     settings.distanceCm = get(L"DistanceCm", 100, 50, 500);
@@ -40,7 +50,15 @@ void readSettings() {
     settings.unconscious = get(L"Unconscious", 30, 5, 120);
 }
 
+void onKey(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL repeated, BOOL released) {
+    if (settings.superhero && key == static_cast<DWORD>(settings.heroKey) &&
+        !alt && !repeated && !released) toggleRequested = true;
+}
+
 void reset() {
+    power.stop();
+    toggleRequested = false;
+    lastFire = lastGun = 0;
     law.reset();
     for (auto& [p, a] : actors) a.release(p);
     actors.clear();
@@ -64,7 +82,17 @@ void observe(Ped p, Time now) {
 
 void update(Ped player, Time now) {
     auto& s = settings;
-    const bool fired = PED::IS_PED_SHOOTING(player) != FALSE;
+    if (s.superhero) blockGameKey(s.heroKey);
+    if (toggleRequested) {
+        toggleRequested = false;
+        power.toggle();
+        nextNearby = 0;
+    }
+    const bool nativeShot = PED::IS_PED_SHOOTING(player) != FALSE;
+    if (nativeShot) {
+        lastFire = now;
+        lastGun = equippedWeapon(player);
+    }
     const Ped target = targetPed();
     if (target.valid()) observe(target, now);
     if (now >= nextNearby) {
@@ -73,24 +101,39 @@ void update(Ped player, Time now) {
         for (size_t i = 0; i < count; ++i) {
             if (list[i] != player && list[i].valid()) observe(list[i], now);
         }
-        nextNearby = now + (target.valid() || fired ? 170 : 350);
+        nextNearby = now + (target.valid() || nativeShot || power.enabled() ? 170 : 350);
     }
-
+    const bool launched = power.enabled() && power.update(player, actors, now, hero::triggerPressed());
+    const bool fired = nativeShot || launched;
     for (auto& [p, a] : actors) {
-        if (now - a.lastSeen > 650 && !a.injury.wake) continue;
+        if (now - a.lastSeen > 650 && !a.injury.wake && !a.injury.bleedUntil) continue;
         if (a.yielded && now - a.lastAim > 3500) a.yielded = false;
-        if (p != target && now < a.nextHealthCheck && !a.postKnockoutHealth) continue;
+        if (p != target && now < a.nextHealthCheck && !a.postKnockoutHealth &&
+            !(a.injury.bleedUntil && now >= a.injury.bleedUntil)) continue;
         a.nextHealthCheck = now + 130;
         if (!exists(p)) continue;
         if ((a.isolated || (a.injury.arm && s.arms)) && !a.injury.wake && living(p) &&
             PED::IS_PED_RUNNING_MOBILE_PHONE_TASK(p, FALSE) && PED::IS_PED_ON_FOOT(p))
             TASK::TASK_FLEE_PED(p, player, 0, 0);
         if (!s.injuries) continue;
+        const bool bleeding = a.injury.bleedUntil != 0;
         if (a.injury.hurt() && living(p)) updateInjury(player, p, a, now, s);
+        if (bleeding) continue;
         const auto hp = ENTITY::GET_ENTITY_HEALTH(p);
         if (hp < a.health && a.health > 0 && !a.injury.wake &&
             ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED(p) && !PED::IS_PED_IN_MELEE_COMBAT(p)) {
-            wound(p, a, hp, s, now);
+            Hash weapon = 0;
+            if (a.impactAt && now - a.impactAt <= 400) {
+                weapon = a.impactWeapon;
+                a.impactAt = 0;
+            } else if (lastFire && now - lastFire <= 350 &&
+                       ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(p, player, FALSE, FALSE)) {
+                weapon = lastGun;
+            } else if (hp <= 0 && PED::GET_PED_SOURCE_OF_DEATH(p) == player) {
+                const Hash cause = PED::GET_PED_CAUSE_OF_DEATH(p);
+                if (cause && WEAPON::IS_WEAPON_VALID(cause)) weapon = cause;
+            }
+            wound(player, p, a, hp, s, now, weapon);
             a.health = ENTITY::GET_ENTITY_HEALTH(p);
         } else a.health = hp;
     }
@@ -104,7 +147,8 @@ void update(Ped player, Time now) {
     if (now >= nextCleanup) {
         std::erase_if(actors, [&](const auto& entry) {
             const Actor& a = entry.second;
-            if (!living(entry.first)) return true;
+            if (!exists(entry.first)) return true;
+            if (ENTITY::IS_ENTITY_DEAD(entry.first)) return a.health <= 0 || now - a.lastSeen > 650;
             return !a.injury.hurt() && !a.yielded && !a.isolated && now - a.lastSeen > 15000;
         });
         nextCleanup = now + 1500;
@@ -118,7 +162,10 @@ void script() {
         return;
     }
     readSettings();
-    showNotification("GTA VI Realism 0.1  /  Made By Rofus");
+    if (settings.shotgun && !limbs::connect(reinterpret_cast<uintptr_t>(getGameBase())))
+        logLine("GTA VI Realism: unsupported limb effect layout. Shotgun effects disabled.");
+    keyboardHandlerRegister(onKey);
+    showNotification("GTA VI Realism 0.2  /  Made By Rofus");
     uint32_t previous = static_cast<uint32_t>(MISC::GET_GAME_TIMER());
     Time now = 1;
     for (;;) {
@@ -141,7 +188,11 @@ void script() {
         }
         if (ready && freeRoam && CAM::IS_SCREEN_FADED_IN() && CAM::IS_GAMEPLAY_CAM_RENDERING())
             update(player, now);
-        else law.reset();
+        else {
+            law.reset();
+            if (power.enabled()) power.stop();
+            toggleRequested = false;
+        }
         scriptWait(0);
     }
 }
@@ -153,6 +204,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         scriptRegister(module, realism::script);
         unloadHandlerRegister(module, realism::reset);
     } else if (reason == DLL_PROCESS_DETACH && !reserved) {
+        keyboardHandlerUnregister(realism::onKey);
         scriptUnregister(module);
     }
     return TRUE;

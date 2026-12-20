@@ -29,6 +29,19 @@ int main() {
     }
     assert(classify(0x34C53E77u) == Hit::Head);
     assert(classify(0x364E7F26u) == Hit::RightLeg);
+    assert(classify(0x216B0232u) == Hit::Neck && classify(0x5F057D66u) == Hit::Neck);
+    assert(!limbMask(tag("skel_neck2")) && !limbMask(tag("skel_head")));
+    assert(limbMask(tag("skel_l_upperarm")) == (1ull << 5));
+    assert(limbMask(tag("skel_r_forearm")) == (1ull << 7));
+    assert(limbMask(tag("skel_r_thigh")) == (1ull << 14));
+    assert(limbMask(tag("skel_l_calf")) == (1ull << 10));
+    assert(s.heroKey == 0x71 && allowedKey(s.heroKey) && allowedKey('P') && !allowedKey(VK_INSERT));
+    Injury neck;
+    neck.startBleeding(2000, 100);
+    neck.startBleeding(7000, 100);
+    assert(neck.remainingHealth(7000, 95) == 50 && !neck.canCall(s));
+    assert(neck.remainingHealth(8000, 12) == 12);
+    assert(neck.remainingHealth(11999, 100) == 1 && neck.remainingHealth(12000, 100) == 0);
     Injury wound;
     wound.mark(Hit::LeftLeg, true, 500, 30);
     assert(!wound.canCall(s) && wound.legs() == 1);

@@ -1,6 +1,7 @@
 #pragma once
 #include "natives.h"
 #include "rules.hpp"
+#include "limbs.hpp"
 #include <random>
 #include <map>
 
@@ -76,6 +77,9 @@ struct Actor {
     Time lastSeen = 0, lastAim = 0, nextSurrender = 0, nextFlee = 0, nextHealthCheck = 0;
     bool yielded = false, blockedWeapons = false, slowed = false;
     bool isolated = false;
+    Time nextGasp = 0, impactAt = 0;
+    uint64_t removed = 0;
+    Hash impactWeapon = 0;
     int postKnockoutHealth = 0;
     void release(Ped p) {
         if (!living(p)) return;
@@ -84,7 +88,7 @@ struct Actor {
             PED::SET_PED_MOVE_RATE_OVERRIDE(p, 1.f);
             PED::_FAKE_SET_PED_LOCO_INJURED(p, FALSE, 0.f);
         }
-        if (injury.wake || yielded) TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
+        if (injury.wake || injury.bleedUntil || yielded) TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
     }
 };
 using Actors = std::map<Ped,Actor,ByHandle>;
@@ -111,13 +115,42 @@ inline bool carryingGun(Ped p) {
     return false;
 }
 
-inline void wound(Ped p, Actor& a, int hp, const Settings& s, Time now) {
+inline Hash equippedWeapon(Ped p) {
+    alignas(16) uint64_t result[2]{};
+    WEAPON::GET_CURRENT_PED_WEAPON(p, reinterpret_cast<Any>(result), 0, FALSE);
+    return static_cast<Hash>(result[0]);
+}
+
+inline void wound(Ped player, Ped p, Actor& a, int hp, const Settings& s, Time now, Hash weapon) {
     alignas(16) uint64_t bone[2]{};
     if (!PED::GET_PED_LAST_DAMAGE_BONE(p, reinterpret_cast<Any>(bone))) return;
-    Hit hit = classify(static_cast<Hash>(bone[0]));
+    const auto part = static_cast<Hash>(bone[0]);
+    Hit hit = classify(part);
     if (hit == Hit::Other) return;
     const bool head = hit == Hit::Head;
     const bool down = hp <= 0 || ENTITY::IS_ENTITY_DEAD(p);
+    const auto bit = limbMask(part);
+    if (s.shotgun && bit && !(a.removed & bit) && weapon &&
+        WEAPON::IS_WEAPON_SHOTGUN(weapon) && limbs::apply(p, player, bit)) {
+        a.removed |= bit;
+        if (down || !living(p)) return;
+    }
+    if (hit == Hit::Neck) {
+        if (!s.neck || !weapon || a.injury.bleedUntil) return;
+        if (down) {
+            if (!nativeExists(0x74639FCA8E43717Cull)) return;
+            PED::RESURRECT_PED(p);
+            hp = std::max(1, a.health / 2);
+            ENTITY::SET_ENTITY_HEALTH(p, hp, Ped{}, FALSE, FALSE);
+            if (!living(p)) return;
+        }
+        a.injury.startBleeding(now, hp);
+        a.yielded = false;
+        unarm(p);
+        if (PED::IS_PED_ON_FOOT(p)) TASK::TASK_COWER(p, 10000, player, 0);
+        return;
+    }
+    if (a.injury.bleedUntil) return;
     if (head && roll() < s.fatality) {
         if (!down) ENTITY::SET_ENTITY_HEALTH(p, 0, Ped{}, FALSE, FALSE);
         return;
@@ -144,6 +177,20 @@ inline void wound(Ped p, Actor& a, int hp, const Settings& s, Time now) {
 
 inline void updateInjury(Ped player, Ped p, Actor& a, Time now, const Settings& s) {
     auto& injury = a.injury;
+    if (injury.bleedUntil) {
+        const int current = ENTITY::GET_ENTITY_HEALTH(p);
+        const int remaining = injury.remainingHealth(now, current);
+        if (remaining < current) {
+            ENTITY::SET_ENTITY_HEALTH(p, remaining, player, FALSE, FALSE);
+            a.health = remaining;
+        }
+        if (remaining > 0 && now >= a.nextGasp) {
+            if (s.pain && nativeExists(0xFC75A31343651E99ull)) AUDIO::PLAY_PAIN(p, 1, 1.f, FALSE, FALSE);
+            if (PED::IS_PED_ON_FOOT(p)) TASK::TASK_DUCK(p, 750);
+            a.nextGasp = now + (injury.bleedUntil - now > 4000 ? 1250 : 2100);
+        }
+        return;
+    }
     if (a.postKnockoutHealth) {
         // The knockout task sets health to 10 on this build.
         if (ENTITY::GET_ENTITY_HEALTH(p) == 10 && a.postKnockoutHealth > 10)
@@ -178,7 +225,7 @@ inline void updateInjury(Ped player, Ped p, Actor& a, Time now, const Settings& 
 
 inline void confront(Ped player, Ped p, Actor& a, const Actors& actors,
                      Time now, const Settings& s) {
-    if (a.injury.wake || !PED::IS_PED_ON_FOOT(p)) return;
+    if (a.injury.wake || a.injury.bleedUntil || !PED::IS_PED_ON_FOOT(p)) return;
     if (!a.lastAim || now - a.lastAim > 3500) {
         int members = 1;
         const Entity group = PED::GET_PED_GROUP_INDEX(p);

@@ -19,6 +19,10 @@ struct Settings {
     bool movement = true;
     bool arms = true;
     bool pain = true;
+    bool shotgun = true;
+    bool neck = true;
+    bool superhero = true;
+    int heroKey = 0x71; // F2
     int delay = 5;
     int hearing = 65;
     int distanceCm = 100;
@@ -57,7 +61,7 @@ inline bool resists(const Settings& s, bool armed, int people, int roll) {
     return armed && roll < (people >= 4 ? s.group : s.alone);
 }
 
-enum class Hit { Other, Head, LeftLeg, RightLeg, Arm };
+enum class Hit { Other, Head, Neck, LeftLeg, RightLeg, Arm };
 constexpr Hash tag(const char* name) {
     Hash h = 0;
     for (; *name; ++name) {
@@ -72,12 +76,15 @@ constexpr Hash tag(const char* name) {
 
 inline Hit classify(Hash bone) {
     switch (bone) {
+        case tag("skel_neck"): case tag("skel_neck_1"):
+        case tag("skel_neck0"): case tag("skel_neck1"): case tag("skel_neck2"): return Hit::Neck;
         case tag("skel_head"): case tag("fb_jaw"): case tag("fb_l_eyeball"):
         case tag("fb_r_eyeball"): return Hit::Head;
         case tag("skel_l_thigh"): case tag("skel_l_calf"): case tag("skel_l_foot"):
         case tag("skel_l_toe0"): return Hit::LeftLeg;
         case tag("skel_r_thigh"): case tag("skel_r_calf"): case tag("skel_r_foot"):
         case tag("skel_r_toe0"): return Hit::RightLeg;
+        case tag("skel_l_clavicle"): case tag("skel_r_clavicle"):
         case tag("skel_l_upperarm"): case tag("skel_l_forearm"): case tag("skel_l_hand"):
         case tag("skel_r_upperarm"): case tag("skel_r_forearm"): case tag("skel_r_hand"):
             return Hit::Arm;
@@ -85,11 +92,46 @@ inline Hit classify(Hash bone) {
     }
 }
 
+// 1.0.2.1 limb slots, ordered from the extremities toward the torso.
+constexpr uint64_t limbMask(Hash bone) {
+    constexpr Hash parts[] = {
+        tag("skel_l_hand"), tag("skel_l_forearm"), tag("skel_l_upperarm"),
+        tag("skel_r_hand"), tag("skel_r_forearm"), tag("skel_r_upperarm"),
+        tag("skel_l_foot"), tag("skel_l_calf"), tag("skel_l_thigh"),
+        tag("skel_r_foot"), tag("skel_r_calf"), tag("skel_r_thigh")
+    };
+    if (bone == tag("skel_l_toe0")) bone = tag("skel_l_foot");
+    if (bone == tag("skel_r_toe0")) bone = tag("skel_r_foot");
+    if (bone == tag("skel_l_clavicle")) bone = tag("skel_l_upperarm");
+    if (bone == tag("skel_r_clavicle")) bone = tag("skel_r_upperarm");
+    for (size_t i = 0; i < std::size(parts); ++i)
+        if (parts[i] == bone) return 1ull << (i + 3);
+    return 0;
+}
+
+constexpr bool allowedKey(int key) {
+    return (key >= 0x71 && key <= 0x7B) ||
+           (key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9');
+}
+
 struct Injury {
     bool left = false, right = false, arm = false;
-    Time wake = 0;
-    bool hurt() const { return arm || left || right || wake; }
-    bool canCall(const Settings& s) const { return !wake && !(arm && s.arms); }
+    Time wake = 0, bleedUntil = 0;
+    int bleedStartHealth = 0;
+    bool hurt() const { return arm || left || right || wake || bleedUntil; }
+    bool canCall(const Settings& s) const { return !bleedUntil && !wake && !(arm && s.arms); }
+    void startBleeding(Time now, int hp) {
+        if (bleedUntil) return;
+        wake = 0;
+        bleedUntil = now + 10000;
+        bleedStartHealth = std::max(1, hp);
+    }
+    int remainingHealth(Time now, int hp) const {
+        if (!bleedUntil || hp <= 0) return hp;
+        if (now >= bleedUntil) return 0;
+        const auto limit = (bleedStartHealth * (bleedUntil - now) + 9999) / 10000;
+        return std::min(hp, static_cast<int>(limit));
+    }
     int legs() const { return int(left) + int(right); }
 
     void mark(Hit hit, bool critical, Time now, int seconds) {
