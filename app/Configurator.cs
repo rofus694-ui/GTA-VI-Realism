@@ -83,14 +83,14 @@ internal sealed class Configurator
         field.Text = path;
         field.ToolTip = path;
         values.Clear();
-        status.Text = "Alpha 0.6   ·   Story Mode 1.0.2.1   ·   Close the game before applying changes.";
+        status.Text = "Alpha 0.7   ·   Story Mode 1.0.2.1   ·   Close the game before applying changes.";
         if (!Directory.Exists(folder)) status.Text = "Click Change folder to select your VODKA mods folder.";
         Run(delegate {
             if (File.Exists(At(Config))) {
                 foreach (var line in File.ReadAllLines(At(Config))) {
                     var pair = line.Split('=');
                     int n;
-                    if (pair.Length == 2 && int.TryParse(pair[1], out n)) values[pair[0].Trim()] = n;
+                    if (pair.Length == 2 && pair[0].Trim() != "Unconscious" && int.TryParse(pair[1], out n)) values[pair[0].Trim()] = n;
                 }
             }
         });
@@ -218,15 +218,16 @@ internal sealed class Configurator
             Range("Alone","Resistance · 1–3 people","Chance an armed person resists when threatened.",0,100,5,10,"%",enabled);
             Range("Group","Resistance · 4 or more","Each armed person gets one chance per encounter.",0,100,5,50,"%",enabled);
         } else if (tab == 2) {
-            Toggle("Injuries","Persistent injuries","Light hits cause a fall. A critical hit can cause a blackout after 5 seconds of panic.");
+            Toggle("Injuries","Persistent injuries","Press F6 in game to inspect injuries. Use F7 if F6 is your Superhero key.");
             bool enabled = values["Injuries"] == 1;
-            Toggle("Shotgun","Shotgun limb loss","Shotgun hits can remove the part of the arm or leg struck.",true,enabled);
+            Toggle("Shotgun","Shotgun limb loss","Includes fresh shotgun hits to a leg after an NPC dies.",true,enabled);
             Toggle("Neck","Neck wounds","A detected neck shot triggers a fixed 5 seconds of distress before death.",true,enabled);
             Range("Blackout","First critical hit","Chance of passing out after the first critical body or limb hit.",0,100,5,35,"%",enabled);
             Range("Fatality","Headshot fatality","",0,100,5,70,"%",enabled);
-            Range("Unconscious","Time unconscious","",5,120,5,30," s",enabled);
+            Row("Time unconscious","Each blackout gets a random duration.",
+                new TextBlock {Text="10–20 s",Foreground=BrushOf("#FFBEA4")},enabled);
             Toggle("Movement","Injured movement","One injured leg causes a limp. Two keep the NPC on the ground.",true,enabled);
-            Toggle("Arms","Arm injuries","Guard injured arms and interrupt climbing, vaulting, calls and weapon use.",true,enabled);
+            Toggle("Arms","Arm injuries","Support an injured wrist or elbow while walking. Elbow injuries take priority.",true,enabled);
             Toggle("Pain","Pain sounds","Play pain cries and a close-range gasp for neck wounds.",true,enabled);
         } else {
             Toggle("Superhero","Enable Superhero hotkey","Starts off in game. Press the key once to activate and again to resume.");
@@ -307,7 +308,7 @@ internal sealed class Configurator
                 ui.tab = i;
                 ui.Display();
             }
-            if (ui.values.Count != 24 || ui.values["Blackout"] != 35 || ui.values["HeroKey"] != 0x71) throw new Exception("Missing setting");
+            if (ui.values.Count != 23 || ui.values["Blackout"] != 35 || ui.values["HeroKey"] != 0x71) throw new Exception("Missing setting");
             ui.values["Blackout"] = 15;
             ui.values["Delay"] = 9;
             ui.values["HeroKey"] = 0x76;

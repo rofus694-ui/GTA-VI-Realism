@@ -18,6 +18,13 @@ bool gettingUp = false, walking = false, ragdoll = false, clipAvailable = false;
 bool activeClip = false, armedOfficer = false, armedCivilian = false;
 int falls = 0, combat = 0, fire = 0, clipStarts = 0, clearsTasks = 0;
 int released = 0, holsters = 0;
+int effects = 0, resets = 0;
+bool playerDamage = false, canFall = true;
+bool applyOnce(Ped victim, Ped attacker, uint64_t bit) {
+    assert(victim == civilian && attacker == player && bit == realism::limbMask(realism::tag("skel_r_calf")));
+    ++effects;
+    return true;
+}
 }
 
 void logLine(const char*) {}
@@ -100,6 +107,11 @@ uint64_t* nativeCall() {
         case 0xAD75FD1766BA5C1Dull: result[0] = found; break;
         case 0xEEACAC53A52DC2BFull: ++turns; break;
         case 0xA44F6468DBED263Full: break;
+        case 0xA95AB1D54ED7C88Full: canFall = args[2] != 0; break;
+        case 0xBD882D146BFE0D2Dull: case 0x126CE6A66E641EC1ull: break;
+        case 0xB23102F044E65382ull: playerDamage = false; ++resets; break;
+        case 0xEEBC537984918413ull: result[0] = playerDamage; break;
+        case 0xB1316A2A38AC79E8ull: result[0] = args[0] == 512; break;
         default: std::printf("Unexpected native %llx\n",current); std::abort();
     }
     return result;
@@ -261,10 +273,10 @@ int main() {
     injury(5999, true);
     assert(!blackouts && a.subtitle);
     injury(6000, true);
-    assert(blackouts == 1 && a.injury.wake == 36000);
-    injury(35999, true);
+    assert(blackouts == 1 && a.injury.wake == 26000);
+    injury(25999, true);
     assert(!hands && !flights);
-    injury(36000, true);
+    injury(26000, true);
     assert(a.threatened && a.yielded && hands == 1 && !flights);
     injury(36200, true);
     assert(hands == 1 && !flights);
@@ -280,12 +292,12 @@ int main() {
     // Reproduce the unscripted get-up roughly 16 seconds after the hit.
     gettingUp = true;
     injury(53000, false);
-    assert(falls == 1 && a.injury.wake == 72000 && blackouts == 1);
+    assert(falls == 1 && a.injury.wake == 62000 && blackouts == 1);
     injury(53130, false);
     assert(falls == 1);
     gettingUp = false;
     walking = true;
-    injury(72000, false);
+    injury(62000, false);
     assert(falls == 2 && beforeWake == revived);
     walking = false;
     assert(flights == 2 && !a.yielded && level == 5 && !fleeing && a.floor);
@@ -330,9 +342,9 @@ int main() {
     assert(!a.injury.wake && a.injury.panicUntil == 82000 && weaponsBlocked);
     shotAt("skel_r_forearm", 50, 43, 78800);
     injury(82000, false);
-    assert(a.injury.wake == 112000 && blackouts == 2);
+    assert(a.injury.wake >= 92000 && a.injury.wake <= 102000 && blackouts == 2);
     injury(112000, false);
-    realism::pose(civilian, a);
+    realism::pose(civilian, a, 112000);
     assert(poses == 2 && a.injury.leftArm && a.injury.rightArm);
     climbing = true;
     injury(112200, false);
@@ -343,12 +355,71 @@ int main() {
     a = {};
     dead[2] = true;
     shotAt("skel_neck_1", 80, 0, 113000);
-    assert(hp > 0 && !dead[2] && !vulnerable);
+    assert(hp > 0 && !dead[2] && !vulnerable && !canFall);
     injury(117999, false);
-    realism::pose(civilian, a);
+    realism::pose(civilian, a, 117999);
     assert(hp > 0 && poses == 4);
     injury(118000, false);
-    assert(hp == 0 && vulnerable && a.health == 0);
+    assert(hp == 0 && vulnerable && a.health == 0 && canFall);
+    // Compare the held wrist and elbow positions, mirrored on each side.
+    using realism::gesture::Style;
+    for (bool left : {false,true}) {
+        const auto side = left ? realism::Hit::LeftArm : realism::Hit::RightArm;
+        const auto hand = realism::tag(left ? "skel_l_hand" : "skel_r_hand");
+        const auto elbow = realism::tag(left ? "skel_l_forearm" : "skel_r_forearm");
+        realism::Injury test;
+        test.mark(side, false, 1, 15, 80, 90, 99, 35);
+        test.noteArm(side, hand);
+        assert(realism::gesture::style(test) == Style::Hand);
+        auto wrist = realism::gesture::target(test, left, 1200);
+        auto support = realism::gesture::target(test, !left, 1200);
+        assert(wrist.z > support.z && realism::distance2(wrist, support) < .02f);
+        test.noteArm(side, elbow);
+        test.noteArm(side, hand);
+        assert(realism::gesture::style(test) == Style::Elbow);
+        const auto bent = realism::gesture::target(test, left, 1200);
+        assert(bent.z < wrist.z && (left ? bent.x > 0 : bent.x < 0));
+        test.startNeck(2000);
+        assert(realism::gesture::style(test) == Style::Neck);
+        assert(realism::gesture::target(test, left, 1000).z > -.06f);
+    }
+    for (int j = 0; j < 500; ++j) {
+        const int time = realism::blackoutLength();
+        assert(time >= 10 && time <= 20);
+    }
+    a = {};
+    dead[2] = true;
+    playerDamage = true;
+    realism::recordDeath(civilian, a, 120000);
+    assert(resets == 1 && !playerDamage);
+    auto post = [&](int time, Hash gun) {
+        return realism::afterDeath(player, civilian, a, time, time, gun, applyOnce);
+    };
+    bone = realism::tag("skel_r_calf");
+    assert(!post(120000, 512));
+    assert(!post(120010, 512));
+    playerDamage = true;
+    assert(!post(120200, 21));
+    playerDamage = true;
+    assert(post(120400, 512));
+    playerDamage = true;
+    assert(!post(120400, 512) && !post(120800, 512) && effects == 1);
+    dead[2] = false;
+    assert(!post(121100, 512));
+    std::puts("Wrist support, elbow priority, neck guard cleanup, blackout range and fresh post-death hits passed.");
+    a = {};
+    hp = 63;
+    a.injury.mark(realism::Hit::LeftArm, true, 130000, 18, hp, 90, 0, 100);
+    injury(135000, false);
+    const int firstCollapse = blackouts;
+    gettingUp = true;
+    injury(146000, false);
+    injury(146050, false);
+    assert(blackouts == firstCollapse + 1 && a.injury.wake == 153000);
+    gettingUp = false;
+    injury(153000, false);
+    assert(a.recovered && !a.injury.wake);
+    a.release(civilian);
     std::puts("Leg sides, floor recovery, arm guarding, climbing, delayed collapse and neck timer passed.");
 
     realism::Interview interview;

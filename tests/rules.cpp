@@ -43,13 +43,26 @@ int main() {
     for (int n = 0; n < 100; ++n) {
         Injury yellow;
         yellow.mark(Hit::LeftLeg, true, 1000, 30, 40, 99, n, s.blackout);
-        assert(yellow.willCollapse == (n < 35) && !yellow.collapse(5999, 30));
-        assert(yellow.collapse(6000, 30) == (n < 35));
+        assert(yellow.willCollapse == (n < 35) && !yellow.collapse(5999));
+        assert(yellow.collapse(6000) == (n < 35));
         assert(yellow.left && !yellow.right && (yellow.wake != 0) == (n < 35));
         yellow.awaken(36000);
         yellow.mark(Hit::RightLeg, true, 37000, 30, 20, 99, 99, s.blackout);
-        assert(yellow.grounded(s) && yellow.collapse(42000, 30));
+        assert(yellow.grounded(s) && yellow.collapse(42000));
     }
+    for (int seconds = 9; seconds <= 21; ++seconds) {
+        const auto duration = 1000ull * std::clamp(seconds, 10, 20);
+        Injury body, head;
+        body.mark(Hit::LeftArm, true, 500, seconds, 50, 90, 0, 100);
+        assert(body.collapse(5500));
+        assert(body.wake == 5500 + duration);
+        assert(!body.awaken(body.wake - 1) && body.awaken(body.wake));
+        head.mark(Hit::Head, true, 500, seconds, 50, 90, 0, 100);
+        assert(head.wake == 500 + duration);
+    }
+    assert(s.statusKey() == VK_F6);
+    s.heroKey = VK_F6;
+    assert(s.statusKey() == VK_F7);
     Injury neck;
     neck.startNeck(2000);
     neck.startNeck(5500);
@@ -59,8 +72,8 @@ int main() {
     wound.mark(Hit::LeftLeg, true, 500, 30, 55, 90, 0, 35);
     assert(!wound.canCall(s) && wound.legs() == 1 && !wound.wake);
     wound.mark(Hit::LeftLeg, true, 1500, 30, 45, 80, 0, 35);
-    assert(!wound.collapse(5499, 30) && wound.collapse(5500, 30));
-    assert(!wound.awaken(35499) && wound.awaken(35500));
+    assert(!wound.collapse(5499) && wound.collapse(5500));
+    assert(!wound.awaken(25499) && wound.awaken(25500));
     assert(wound.legs() == 1 && wound.canCall(s) && wound.rate() == 0.55f);
     wound.mark(Hit::RightArm, false, 36000, 30, 40, 90, 0, 35);
     wound.mark(Hit::LeftArm, false, 36200, 30, 39, 35, 0, 35);

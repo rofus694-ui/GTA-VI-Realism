@@ -21,6 +21,7 @@ int arg = 0, hp = 90;
 bool damageable = true, targeting = true;
 bool firing = false, gettingUp = false;
 int falls = 0;
+bool sawPhysics = false, sawPlayback = false;
 uint32_t bone = realism::tag("skel_neck0");
 constexpr Ped user{101,101}, victim{202,202};
 }
@@ -66,7 +67,11 @@ void scriptUnregister(HMODULE) {}
 void unloadHandlerRegister(HMODULE, void (*)()) {}
 void keyboardHandlerRegister(KeyboardHandler) { assert(hotkeyOnly); }
 void keyboardHandlerUnregister(KeyboardHandler) {}
-void drawText(const char*, float, float, float, uint32_t, int) { ++natives; }
+void drawText(const char* line, float, float, float, uint32_t, int) {
+    ++natives;
+    sawPhysics |= std::strstr(line, "Ground physics") != nullptr;
+    sawPlayback |= std::strstr(line, "Crawl animation   /   playing") != nullptr;
+}
 void drawRect(float, float, float, float, uint32_t) { ++natives; }
 void showNotification(const char*) { assert(hotkeyOnly); }
 void logLine(const char* line) {
@@ -149,7 +154,7 @@ int wmain(int argc, wchar_t** argv) {
     tracked.health = hp;
     tracked.lastSeen = 1000;
     realism::update(user, 1000, 1000);
-    assert(tracked.priorityUntil == 1200 && tracked.nextHealthCheck == 1130);
+    assert(tracked.priorityUntil == 1400 && tracked.nextHealthCheck == 1130);
     targeting = false;
     hp = 0;
     realism::update(user, 1033, 1033);
@@ -188,4 +193,17 @@ int wmain(int argc, wchar_t** argv) {
     realism::update(user, 28390, 28390);
     assert(falls == 1);
     std::puts("Opposite foot without HP loss, no blackout, missing nearby snapshot and late get-up passed.");
+    realism::onKey(VK_F6, 0, 0, FALSE, FALSE, FALSE, FALSE);
+    assert(realism::injuryPanel);
+    realism::drawInjuries(victim, 28390, 28390);
+    assert(sawPhysics && !sawPlayback);
+    survivor.crawlActive = true;
+    realism::drawInjuries(victim, 28400, 28400);
+    assert(!sawPlayback);
+    survivor.crawlConfirmed = true;
+    realism::drawInjuries(victim, 28500, 28500);
+    assert(sawPlayback);
+    realism::onKey(VK_F6, 0, 0, FALSE, FALSE, FALSE, FALSE);
+    assert(!realism::injuryPanel);
+    std::puts("F6 status distinguishes physics, a pending animation and confirmed playback.");
 }

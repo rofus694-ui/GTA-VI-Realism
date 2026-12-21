@@ -32,7 +32,7 @@ struct Settings {
     int group = 50;
     int fatality = 70;
     int blackout = 35;
-    int unconscious = 30;
+    int statusKey() const { return superhero && heroKey == 0x75 ? 0x76 : 0x75; } // F6, F7 if taken
 
     bool lawEnabled() const { return defense || witnesses || radio || cars || sounds || intervene || interviews; }
     bool usesActors() const { return lawEnabled() || intimidation || injuries; }
@@ -88,10 +88,15 @@ inline Hit classify(Hash bone) {
         case tag("skel_neck0"): case tag("skel_neck1"): case tag("skel_neck2"): return Hit::Neck;
         case tag("skel_head"): case tag("fb_jaw"): case tag("fb_l_eyeball"):
         case tag("fb_r_eyeball"): return Hit::Head;
+        case tag("skel_l_ankle"): case tag("skel_l_toe"): case tag("skel_l_knee"):
+        case tag("mh_l_knee"): case tag("ik_l_foot"): case tag("skel_l_toe1"):
         case tag("skel_l_thigh"): case tag("skel_l_calf"): case tag("skel_l_foot"):
         case tag("skel_l_toe0"): case tag("rb_l_thighroll"): case tag("rb_l_calfroll"): return Hit::LeftLeg;
+        case tag("skel_r_ankle"): case tag("skel_r_toe"): case tag("skel_r_knee"):
+        case tag("mh_r_knee"): case tag("ik_r_foot"): case tag("skel_r_toe1"):
         case tag("skel_r_thigh"): case tag("skel_r_calf"): case tag("skel_r_foot"):
         case tag("skel_r_toe0"): case tag("rb_r_thighroll"): case tag("rb_r_calfroll"): return Hit::RightLeg;
+        case tag("skel_l_elbow"): case tag("mh_l_elbow"): case tag("skel_l_wrist"):
         case tag("skel_l_clavicle"): case tag("skel_l_hand"): case tag("skel_l_forearm"):
         case tag("skel_l_upperarm"): case tag("rb_l_armroll"): case tag("rb_l_forearmroll"):
         case tag("skel_l_finger00"): case tag("skel_l_finger01"): case tag("skel_l_finger02"):
@@ -100,6 +105,7 @@ inline Hit classify(Hash bone) {
         case tag("skel_l_finger30"): case tag("skel_l_finger31"): case tag("skel_l_finger32"):
         case tag("skel_l_finger40"): case tag("skel_l_finger41"): case tag("skel_l_finger42"):
             return Hit::LeftArm;
+        case tag("skel_r_elbow"): case tag("mh_r_elbow"): case tag("skel_r_wrist"):
         case tag("skel_r_clavicle"): case tag("skel_r_hand"): case tag("skel_r_forearm"):
         case tag("skel_r_upperarm"): case tag("rb_r_armroll"): case tag("rb_r_forearmroll"):
         case tag("skel_r_finger00"): case tag("skel_r_finger01"): case tag("skel_r_finger02"):
@@ -136,10 +142,23 @@ constexpr bool allowedKey(int key) {
 
 struct Injury {
     bool left = false, right = false, leftArm = false, rightArm = false;
+    bool leftElbow = false, rightElbow = false;
+    int sleepSeconds = 15;
     bool neck = false, firstCriticalSeen = false, willCollapse = false;
     unsigned hits = 0;
     Time panicUntil = 0, downUntil = 0, wake = 0, bleedUntil = 0;
     int bleedStartHealth = 0;
+    void noteArm(Hit hit, Hash part) {
+        const bool elbow = part == tag("skel_l_forearm") || part == tag("skel_r_forearm") ||
+            part == tag("skel_l_upperarm") || part == tag("skel_r_upperarm") ||
+            part == tag("skel_l_clavicle") || part == tag("skel_r_clavicle") ||
+            part == tag("rb_l_armroll") || part == tag("rb_r_armroll") ||
+            part == tag("rb_l_forearmroll") || part == tag("rb_r_forearmroll") ||
+            part == tag("skel_l_elbow") || part == tag("skel_r_elbow") ||
+            part == tag("mh_l_elbow") || part == tag("mh_r_elbow");
+        leftElbow |= elbow && hit == Hit::LeftArm;
+        rightElbow |= elbow && hit == Hit::RightArm;
+    }
     bool arms() const { return leftArm || rightArm; }
     int legs() const { return int(left) + int(right); }
     bool hurt() const { return hits || neck; }
@@ -185,9 +204,10 @@ struct Injury {
             bleedStartHealth = std::max(1, hp);
         }
         if (wake || panicUntil) return; // A second impact still records its side.
+        sleepSeconds = std::clamp(seconds, 10, 20);
         if (hit == Hit::Head) {
             downUntil = 0;
-            wake = now + 1000ull * seconds;
+            wake = now + 1000ull * sleepSeconds;
         } else if (critical) {
             downUntil = 0;
             willCollapse = firstCriticalSeen || blackoutRoll < firstChance;
@@ -197,9 +217,9 @@ struct Injury {
             downUntil = now + 2500;
         }
     }
-    bool collapse(Time now, int seconds) {
+    bool collapse(Time now) {
         if (!panicUntil || now < panicUntil) return false;
-        if (willCollapse) wake = panicUntil + 1000ull * seconds;
+        if (willCollapse) wake = panicUntil + 1000ull * sleepSeconds;
         panicUntil = 0;
         willCollapse = false;
         return wake != 0;

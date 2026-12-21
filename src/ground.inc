@@ -68,6 +68,9 @@ inline bool playing(Ped p, Actor& a, Time now) {
     a.checkCrawl = now + 250;
     a.crawlActive = ENTITY::IS_ENTITY_PLAYING_ANIM(p, static_cast<int>(dictionary),
                                                   static_cast<int>(forward), 3) != FALSE;
+    if (!a.crawlConfirmed && a.crawlActive) logLine("GTA VI Realism: crawl playback confirmed.");
+    if (!a.crawlActive) logLine("GTA VI Realism: crawl inactive. Ground physics active.");
+    a.crawlConfirmed = a.crawlActive;
     return a.crawlActive;
 }
 inline bool upright(Ped p, Actor& a) {
@@ -116,6 +119,7 @@ inline void grounded(Ped p, Actor& a, Time now, bool lasting) {
     if (!ragdoll && !PED::IS_PED_ON_FOOT(p) && PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE)) return;
     const bool out = a.injury.wake != 0;
     if (lasting && !out && ground::playing(p, a, now)) return;
+    if (lasting) a.limit(p, 0.f);
     if (now >= a.nextFloor) {
         a.nextFloor = now + 750;
         if (!a.floor && !ragdoll && PED::IS_PED_FLEEING(p))
@@ -135,6 +139,7 @@ inline void grounded(Ped p, Actor& a, Time now, bool lasting) {
     const bool clip = !out && !a.crawlTried && ground::available(now);
     if (ragdoll || now < a.nextFall || (!clip && !ground::upright(p, a))) return;
     if (clip) {
+        a.unlimit(p);
         PED::SET_PED_MOVE_RATE_OVERRIDE(p, 1.f);
         ground::Animation anim;
         vh::invoke<void>(ground::play, p, reinterpret_cast<Any>(&anim));

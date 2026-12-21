@@ -8,10 +8,12 @@
 
 namespace realism {
 constexpr Hash unarmed = 0x5595784F;
-inline int roll() {
+inline std::mt19937& randomEngine() {
     static std::mt19937 engine(static_cast<unsigned>(GetTickCount64()));
-    return std::uniform_int_distribution<int>(0, 99)(engine);
+    return engine;
 }
+inline int roll() { return std::uniform_int_distribution<int>(0, 99)(randomEngine()); }
+inline int blackoutLength() { return std::uniform_int_distribution<int>(10, 20)(randomEngine()); }
 
 inline bool exists(Ped p) { return p.valid() && ENTITY::DOES_ENTITY_EXIST(p); }
 inline bool living(Ped p) { return exists(p) && !ENTITY::IS_ENTITY_DEAD(p); }
@@ -49,7 +51,7 @@ inline Ped targetPed() {
     const int player = PLAYER::GET_PLAYER_INDEX();
     if (!PLAYER::GET_ENTITY_PLAYER_IS_FREE_AIMING_AT(player, reinterpret_cast<Any>(&target)) &&
         !PLAYER::GET_PLAYER_TARGET_ENTITY(player, reinterpret_cast<Any>(&target))) return {};
-    return npc(target) && living(target) ? target : Entity{};
+    return npc(target) ? target : Entity{};
 }
 
 // The script VM returns a managed snapshot, with 16-byte references at +0x28.
@@ -96,8 +98,26 @@ struct Actor {
     int postKnockoutHealth = 0;
     bool floor = false, guarded = false, knocked = false, closePose = false;
     bool subtitle = false;
+    bool corpse = false, holdsNeck = false, limited = false, poseVerified = false;
+    bool crawlConfirmed = false;
     int neckIndex = -2, chestIndex = -2, leftIndex = -2, rightIndex = -2;
+    int wrist[2]{-2, -2};
+    Time poseStart = 0, poseProbe = 0, lastWound = 0, deathTime = 0, nextWakeCheck = 0;
+    unsigned poseVariant = 0;
+    void releaseNeck(Ped p) {
+        if (holdsNeck) PED::SET_PED_CAN_RAGDOLL(p, TRUE);
+        holdsNeck = false;
+    }
+    void limit(Ped p, float rate) {
+        PED::SET_PED_MAX_MOVE_BLEND_RATIO(p, rate);
+        limited = true;
+    }
+    void unlimit(Ped p) {
+        if (limited) PED::SET_PED_MAX_MOVE_BLEND_RATIO(p, 3.f);
+        limited = false;
+    }
     void unguard(Ped p) {
+        releaseNeck(p);
         if (guarded) ENTITY::SET_ENTITY_CAN_BE_DAMAGED(p, TRUE);
         guarded = false;
     }
@@ -112,6 +132,7 @@ struct Actor {
         if (!exists(p)) return;
         unguard(p);
         if (ENTITY::IS_ENTITY_DEAD(p)) return;
+        unlimit(p);
         leaveFloor(p);
         if (blockedWeapons || disarmed) PED::SET_PED_CONFIG_FLAG(p, 197, FALSE);
         if (slowed) {
@@ -152,7 +173,9 @@ inline Hash equippedWeapon(Ped p) {
 }
 
 #include "ground.inc"
+#include "gestures.inc"
 #include "reactions.inc"
+#include "impacts.inc"
 
 // A scripted hands-up or flee task replaces the game's cash handover.
 // Only affect the decision to draw. The robbery script owns the interaction.
