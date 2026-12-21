@@ -2,7 +2,7 @@
 
 <sub>Made By Rofus</sub>
 
-**[Download GTA VI Realism for Windows](https://github.com/rofus694-ui/GTA-VI-Realism/raw/main/download/GTA-VI-Realism.zip)** · Alpha 0.7 · Story Mode free roam
+**[Download GTA VI Realism for Windows](https://github.com/rofus694-ui/GTA-VI-Realism/raw/main/download/GTA-VI-Realism.zip)** · Alpha 0.8 · Story Mode free roam
 
 GTA VI Realism changes how nearby witnesses, officers and injured NPCs react. Use the Windows configurator to choose features and tune the timing and probabilities.
 
@@ -12,7 +12,7 @@ This alpha targets **Xbox Series 1.0.2.1 in VODKA on Windows x64**. The build, i
 
 1. Close the game and extract the [download ZIP](https://github.com/rofus694-ui/GTA-VI-Realism/raw/main/download/GTA-VI-Realism.zip).
 2. Open **RealismConfigurator.exe**. Check the detected folder against **VODKA → Mods → Open folder**. Use **Change folder** if needed.
-3. Pick your settings and click **Install mod**. For an existing installation, use **Save changes** in the new configurator to update. Start Story Mode and look for the GTA VI Realism 0.7 notification.
+3. Pick your settings and click **Install mod**. For an existing installation, use **Save changes** in the new configurator to update. Start Story Mode and look for the GTA VI Realism 0.8 notification.
 
 The app installs `GTAVIRealism.asi` and `GTAVIRealism.ini`. It includes ViceHook 0.10.1 and keeps an existing copy if present. If you also use Simple Menu, switch off No Cops and Dumber Cops while testing reports.
 
@@ -22,11 +22,16 @@ To check a recurring hitch, click **Disable all**, then **Save changes** and sta
 
 ![Windows configurator showing the Superhero controls](configurator.png)
 
-## What's new in 0.7
+## What's new in 0.8
+
+- **Backward crawl** uses GTA VI's own downed leg movements. When both sides are injured, the mod checks playback again after waking, an interrupted animation or a get-up attempt. It never teleports the NPC. The exact pose and how far the NPC moves depend on the clip, character and surroundings.
+- **Neck wounds** use different clips for standing and grounded NPCs. The mod leaves a fall in progress alone and temporarily blocks ordinary ambient reactions such as surrender. Starting a clip late never extends the five-second timer.
+- No changes to `anim.rpf` or the base game are needed.
 
 - Each blackout lasts **10–20 game seconds**. The plugin chooses once per blackout. The old `Unconscious` value is ignored. **First critical hit** still controls the chance of a blackout.
 - **F6** toggles the injury display. Use **F7** if Superhero already uses F6. This works in Story Mode free roam with **Persistent injuries** enabled. Aim at an NPC or leave the display on to follow the most recent injury.
-- **Legs** shows which sides the mod recorded, including foot hits. **Ground physics** means the mod is using the game's injury and physics controls. **Checking crawl animation** means playback is pending. **Crawl animation / playing** appears only after the game reports playback. If an NPC walks off, check whether the display shows one side or both.
+- **Legs** shows which sides the mod recorded, including foot hits. Look for **Legs Both** and **Backward crawl / playing** after wake-up. **Checking backward crawl** means loading or playback confirmation is pending. **Ground physics** is the fallback. The game may still override an injury task.
+- **Neck / standing clip playing** and **Neck / ground clip playing** mean the game confirmed the selected animation. The overlay can also show hand targeting or physics if the game declines the clip.
 - **Hand in place** means at least one hand was measured within 13 cm of the requested target. The game can override the pose. **Unconfirmed** means the game has not shown the mod a matching hand position.
 - If the console key is difficult to find, [ViceHook supports rebinding it](https://github.com/0x000NULL/vicehook/blob/main/docs/INSTALL.md#vicehookini). With the game closed, set `console_key=F8` in the `[keys]` section of `ViceHook.ini` beside `ViceHook.dll`. The shared installer leaves ViceHook's settings alone.
 
@@ -52,9 +57,9 @@ All times use the game clock. Slow motion stretches them in real time. The plugi
 | --- | --- |
 | Light hit | About 2.5 seconds on the ground, then an injured walk. Repeated hits worsen the gait. Each hit from the fourth onward has a 35% chance to start a 12-second bleed-out. |
 | Critical hit | Five seconds of panic and pain cries. When a blackout is due, nearby NPCs get a short warning subtitle. Blackouts last 10–20 game seconds. |
-| Legs and feet | One injured side keeps the limp. Two injured sides trigger ground reactions with get-up checks during and after a blackout. The mod tries an installed crawl clip if available and interrupts standing, walking or running with a physics reaction. Some NPCs may writhe or lie still. |
+| Legs and feet | One injured side keeps the limp. Two injured sides use a backward movement while awake. If a clip is interrupted, the mod can retry or try another clip. When playback fails it checks for standing or walking and requests a physics reaction. Some NPCs may lie still. |
 | Hands and arms | Injuries persist after waking. The other hand tries to support the wrist. For a forearm or elbow injury, the injured arm folds across the waist and the other hand supports the elbow. This takes priority over a wrist injury. The mod also restricts weapons and calls and interrupts climbs, vaults and ladder use. |
-| Neck | On a detected player neck shot, the plugin tries to reverse an instant death, temporarily protects the NPC from further damage and sets a single five-second deadline. It briefly limits ragdoll motion, requests a neck-holding pose, plays pain cries and adds a synthesized gasp within 12 m. **Pain sounds** controls both effects. The gasp uses Windows audio. |
+| Neck | On a detected player neck shot, the plugin tries to reverse an instant death, temporarily protects the NPC from further damage and sets a single five-second deadline. It requests the game's neck injury animation, plays pain cries and adds a synthesized gasp within 12 m. If standing playback fails, the mod tries to place the NPC's hands near the neck. **Pain sounds** controls both effects. The gasp uses Windows audio. |
 
 ## Superhero
 
@@ -92,7 +97,7 @@ The plugin skips nearby NPC checks when no feature needs them. With only Superhe
 
 1. Hold up an unarmed pedestrian and request money. Then switch to another pedestrian. Check that the normal interaction can finish without repeated hands-up restarts.
 2. With **Officer self-defense** on, compare a holstered weapon with directly targeting an officer who can see you. Test with Simple Menu's police overrides off.
-3. Set **First critical hit** to 0% or 100% to check each outcome. Try opposite leg or foot hits on the same NPC, then watch beyond 20 seconds and through recovery. Press F6 to monitor the detected sides and playback. For diagnosis, look in `mods\ViceHook.log` for `both leg sides recorded`, `crawl dictionary unavailable` and `stopped a get-up attempt`. The latter means the mod detected and tried to interrupt standing. Restore 35% after testing.
+3. Try hits on opposite feet of the same NPC, then watch beyond 60 seconds and through recovery. Press F6 to monitor the detected sides and playback. Compare a neck reaction while standing with one on the ground. In `mods\ViceHook.log`, look for `both leg sides recorded`, `backward crawl playback confirmed` and `neck animation playback confirmed`. A playback message confirms the game started the clip. Check F6 for interruptions.
 
 ## Build and test
 
@@ -106,11 +111,11 @@ To check the timer layout against a local copy of the supported build, run `buil
 
 The cached mission check uses the controller and runner layout documented in [ViceHook's story flow source](https://github.com/0x000NULL/vicehook/blob/01ab183/src/flow.cpp).
 
-The crawl lookup follows the animation names in [crouch_crawl](https://github.com/MadsLeander/crouch_crawl/blob/main/client.lua). The plugin checks the installed game at runtime and includes no borrowed animation files. The [VISE animation layout notes](https://github.com/letilav0/VISE/blob/main/docs/re-deep/ped-flags-anims-tasks-1.0.2.1.md) and [ragdoll tests](https://github.com/letilav0/VISE/blob/main/docs/re-deep/outfits-and-peds-tasks-1.0.2.1.md) informed the task requests. [Ped Damage Overhaul for RDR2](https://github.com/HJHughJanus/PedDamageOverhaulRDR2) was another reference for leg injury reactions.
+Animation names and IDs were checked against the [GTA VI Native DB clip catalogue](https://github.com/OnlyMoisties/gta6-native-db/blob/main/names/anims.tsv) and the [GTA VI dictionary list](https://github.com/DurtyFree/gta-vi-data-dumps/blob/main/animDicts.json). The [VISE animation layout notes](https://github.com/letilav0/VISE/blob/main/docs/re-deep/ped-flags-anims-tasks-1.0.2.1.md) and [ragdoll tests](https://github.com/letilav0/VISE/blob/main/docs/re-deep/outfits-and-peds-tasks-1.0.2.1.md) informed the task requests. [Ped Damage Overhaul for RDR2](https://github.com/HJHughJanus/PedDamageOverhaulRDR2) was another reference for leg injury reactions.
 
 Ground reactions use the injury controls documented in [OverkillVI](https://github.com/WinterMeat/OverkillVI/blob/main/overkill_core.hpp). Arm poses use inverse kinematics with [the SET_IK_TARGET interface](https://gta6.gg/natives/0x903113263CD8863E/) and experimental [arm indices](https://cfxnatives.dev/natives/SET_IK_TARGET). The warning and interview lines are subtitles without recorded dialogue.
 
-The hand, elbow and neck motions are procedural. The ZIP contains no third-party animation files or reference clips.
+Hand and elbow poses and the fallback neck gesture use procedural hand targets. The ZIP contains no third-party animation files or reference clips.
 
 The shotgun integration uses game interface research published by [bbc-mods](https://github.com/fxceless/bbc-mods/blob/7bd9aadd38333dccaf5fc6fa9d39ff86602fc47a/mods/chainsaw/src/rva.rs#L1911) and [OverkillVI](https://github.com/WinterMeat/OverkillVI). [OverkillVI's timer notes](https://github.com/WinterMeat/OverkillVI/blob/main/overkill_core.hpp) informed the minimum time step check. [QuicksilverVI](https://github.com/ApolloVulpez/QuicksilverVI) inspired the 5% speed target.
 

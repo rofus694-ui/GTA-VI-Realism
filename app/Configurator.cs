@@ -83,7 +83,7 @@ internal sealed class Configurator
         field.Text = path;
         field.ToolTip = path;
         values.Clear();
-        status.Text = "Alpha 0.7   ·   Story Mode 1.0.2.1   ·   Close the game before applying changes.";
+        status.Text = "Alpha 0.8   ·   Story Mode 1.0.2.1   ·   Close the game before applying changes.";
         if (!Directory.Exists(folder)) status.Text = "Click Change folder to select your VODKA mods folder.";
         Run(delegate {
             if (File.Exists(At(Config))) {
@@ -221,12 +221,12 @@ internal sealed class Configurator
             Toggle("Injuries","Persistent injuries","Press F6 in game to inspect injuries. Use F7 if F6 is your Superhero key.");
             bool enabled = values["Injuries"] == 1;
             Toggle("Shotgun","Shotgun limb loss","Includes fresh shotgun hits to a leg after an NPC dies.",true,enabled);
-            Toggle("Neck","Neck wounds","A detected neck shot triggers a fixed 5 seconds of distress before death.",true,enabled);
+            Toggle("Neck","Neck wounds","Use a standing or grounded neck reaction for five game seconds before death.",true,enabled);
             Range("Blackout","First critical hit","Chance of passing out after the first critical body or limb hit.",0,100,5,35,"%",enabled);
             Range("Fatality","Headshot fatality","",0,100,5,70,"%",enabled);
             Row("Time unconscious","Each blackout gets a random duration.",
                 new TextBlock {Text="10–20 s",Foreground=BrushOf("#FFBEA4")},enabled);
-            Toggle("Movement","Injured movement","One injured leg causes a limp. Two keep the NPC on the ground.",true,enabled);
+            Toggle("Movement","Injured movement","One side causes a limp. Hits to both feet or legs trigger a backward crawl.",true,enabled);
             Toggle("Arms","Arm injuries","Support an injured wrist or elbow while walking. Elbow injuries take priority.",true,enabled);
             Toggle("Pain","Pain sounds","Play pain cries and a close-range gasp for neck wounds.",true,enabled);
         } else {

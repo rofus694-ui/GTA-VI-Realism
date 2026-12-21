@@ -85,23 +85,26 @@ inline void wound(Ped player, Ped p, Actor& a, int hp, const Settings& s, Time n
     a.lastAim = a.nextSurrender = 0;
     a.nextFlee = now;
     if (neck) {
+        const bool falling = PED::IS_PED_RAGDOLL(p) != FALSE;
+        a.neckLow = falling || injury.wake || injury.grounded(s) || ground::posture(p, a) == 0;
+        a.motion.stop(p);
+        a.unlimit(p);
         a.leaveFloor(p);
         injury.startNeck(now);
         a.postKnockoutHealth = 0;
-        a.nextGasp = 0;
-        if (nativeExists(0xA95AB1D54ED7C88Full)) {
-            PED::SET_PED_CAN_RAGDOLL(p, FALSE);
-            a.holdsNeck = true;
-        }
-        clearCollapse(p, std::max(hp, a.health));
+        a.nextGasp = a.nextHold = 0;
+        // Don't disable physics, force an upright revival, or clear a
+        // live fall. The neck task should blend into the current posture.
         if (nativeExists(0x0D0FFA028A20618Cull) && nativeExists(0x46F179E0F2F92ADDull) &&
             ENTITY::GET_ENTITY_CAN_BE_DAMAGED(p)) {
             ENTITY::SET_ENTITY_CAN_BE_DAMAGED(p, FALSE);
             a.guarded = true;
         }
+        a.protectReaction(p);
         unarm(p);
-        // A cower task occupies both hands. Keep the arms free for the neck pose.
-        if (PED::IS_PED_ON_FOOT(p)) TASK::TASK_STAND_STILL(p, 5000);
+        if (!falling && !a.neckLow && PED::IS_PED_ON_FOOT(p))
+            TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
+        logLine("GTA VI Realism: neck reaction started. Deadline 5000 game ms.");
         a.poseStart = a.poseProbe = 0;
         a.poseVariant = 0;
         a.poseVerified = false;
@@ -186,9 +189,7 @@ inline void updateInjury(Ped player, Ped p, Actor& a, Time now, const Settings& 
     if (injury.collapse(now)) {
         if (!crawl) knockedOut(p, a, now);
         else {
-            if (a.crawlActive) TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
-            a.crawlActive = a.crawlConfirmed = false;
-            a.crawlTried = false;
+            a.motion.stop(p);
             a.nextFloor = 0;
         }
     } else if (panicDone && !crawl) {
@@ -222,8 +223,33 @@ inline void updateInjury(Ped player, Ped p, Actor& a, Time now, const Settings& 
     if (arms && !injury.neck) restrictArms(player, p, a, now);
     if (injury.neck || injury.panicUntil) {
         const float d2 = distance2(pos(p), pos(player));
-        a.closePose = d2 < 900.f && (injury.neck || (arms && !crawl &&
-                      !PED::IS_PED_RAGDOLL(p) && !TASK::IS_PED_GETTING_UP(p)));
+        const bool physics = PED::IS_PED_RAGDOLL(p) != FALSE;
+        if (injury.neck) {
+            a.protectReaction(p);
+            if (physics) {
+                a.neckLow = true;
+                if (a.motion.dict) a.motion.stop(p);
+                ground::stream(ground::lying[0].dict, now);
+            } else if (PED::IS_PED_ON_FOOT(p) || !PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE)) {
+                if (!a.motion.dict) {
+                    const int posture = ground::posture(p, a);
+                    if (posture >= 0) a.neckLow = posture == 0;
+                }
+                const bool playing = a.neckLow ?
+                    ground::animate(p, a, now, Reaction::NeckDown, ground::lying) :
+                    ground::animate(p, a, now, Reaction::NeckStanding, ground::standing);
+                if (!playing && !a.neckLow) {
+                    // Hold only while waiting or using hand targets. Never
+                    // issue a competing task on top of a playing clip.
+                    if (now >= a.nextHold && !TASK::IS_PED_GETTING_UP(p)) {
+                        const int duration = static_cast<int>(std::min<Time>(injury.bleedUntil - now, 900));
+                        TASK::TASK_STAND_STILL(p, duration);
+                        a.nextHold = now + 800;
+                    }
+                    a.closePose = d2 < 900.f;
+                }
+            }
+        } else a.closePose = d2 < 900.f && arms && !crawl && !physics && !TASK::IS_PED_GETTING_UP(p);
         a.subtitle = injury.willCollapse && injury.panicUntil && injury.panicUntil - now <= 1700 && d2 <= 100.f;
         if (now >= a.nextGasp) {
             pain(p, s);

@@ -7,7 +7,7 @@ inline void recordDeath(Ped p, Actor& a, Time sample) {
     a.deathTime = sample;
     a.health = 0;
     a.closePose = a.subtitle = false;
-    a.crawlActive = a.crawlConfirmed = false;
+    a.nextHealthCheck = sample + 500;
     ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(p);
 }
 
@@ -43,9 +43,11 @@ inline bool addsRegion(const Injury& i, Hash part, Hit hit) {
 // If a flattened health reading masks a fresh impact, look for a changed
 // bone on the injured NPC. Only run while recently targeted or shooting.
 inline Hash extraRegion(Ped player, Ped p, const Actor& a, bool freshShot, bool focused) {
-    if (!a.injury.hurt() || (!freshShot && !focused) ||
+    if ((!a.injury.hurt() && !(freshShot && focused)) || (!freshShot && !focused) ||
         !ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(p, player, FALSE, FALSE)) return 0;
     const Hash bone = damageBone(p);
     if (!bone || bone == a.lastBone) return 0;
-    return addsRegion(a.injury, bone, resolveHit(p, bone)) ? bone : 0;
+    const Hit hit = resolveHit(p, bone);
+    if (!a.injury.hurt() && hit == Hit::Neck) return bone;
+    return addsRegion(a.injury, bone, hit) ? bone : 0;
 }

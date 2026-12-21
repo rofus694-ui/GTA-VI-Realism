@@ -75,7 +75,8 @@ void drawInjuries(Ped focus, Time now, Time sample) {
     const Actor* view = nullptr;
     for (const auto& [p, a] : actors) {
         if (p == focus) { view = &a; break; }
-        if (a.lastWound && sample - a.lastSeen < 5000 && (!view || a.lastWound > view->lastWound)) view = &a;
+        if (a.lastWound && sample - std::max(a.lastSeen, a.lastInjuryCheck) < 5000 &&
+            (!view || a.lastWound > view->lastWound)) view = &a;
     }
     const char* mode = "Aim at an NPC to inspect injuries";
     char info[112]{};
@@ -91,10 +92,14 @@ void drawInjuries(Ped focus, Time now, Time sample) {
             mode = "Unconscious";
             std::snprintf(info, sizeof info, "Legs  %s     Arms  %s     Wake in  %llu s", legs, arms,
                           static_cast<unsigned long long>((i.wake - now + 999) / 1000));
-        } else if (i.neck) mode = a.poseVerified ? "Throat   /   hand in place" : "Throat   /   reaching";
-        else if (i.grounded(settings)) {
-            if (a.crawlConfirmed) mode = "Crawl animation   /   playing";
-            else if (a.crawlActive || ground::state == ground::Clip::Loading) mode = "Checking crawl animation";
+        } else if (i.neck) {
+            if (a.motion.confirmed) mode = a.neckLow ? "Neck   /   ground clip playing" : "Neck   /   standing clip playing";
+            else if (a.motion.waiting || a.motion.dict) mode = "Neck   /   checking clip";
+            else if (a.neckLow) mode = "Neck   /   ground physics";
+            else mode = a.poseVerified ? "Neck   /   hand in place" : "Neck   /   reaching";
+        } else if (i.grounded(settings)) {
+            if (a.motion.confirmed) mode = "Backward crawl   /   playing";
+            else if (a.motion.dict || a.motion.waiting) mode = "Checking backward crawl";
             else mode = "Ground physics";
         } else if (i.arms() && settings.arms)
             mode = a.poseVerified ? "Injury pose   /   hand in place" : "Injury pose   /   unconfirmed";
@@ -146,6 +151,7 @@ void update(Ped player, Time sample, Time now) {
         lastGun = equippedWeapon(player);
     }
     const Ped focus = targetPed();
+    const bool firstTargetShot = s.injuries && nativeShot && focus.valid() && !actors.contains(focus);
     if (focus.valid()) {
         observe(focus, sample);
         if (s.injuries && actors.contains(focus)) actors.at(focus).priorityUntil = sample + 400;
@@ -165,9 +171,18 @@ void update(Ped player, Time sample, Time now) {
     for (auto& [p, a] : actors) {
         auto& i = a.injury;
         if (a.corpse) {
-            if (s.shotgun && freshShot && (p == focus || sample - a.lastSeen < 30000))
-                afterDeath(player, p, a, lastFire, sample, lastGun);
-            continue;
+            // A downed actor can leave the nearby list and later return
+            // alive. Restore their saved sides only for this same handle.
+            if (i.grounded(s) && sample >= a.nextHealthCheck && living(p)) {
+                a.corpse = false;
+                a.health = ENTITY::GET_ENTITY_HEALTH(p);
+                a.nextFall = a.nextFloor = 0;
+            } else {
+                if (i.grounded(s) && sample >= a.nextHealthCheck) a.nextHealthCheck = sample + 500;
+                if (s.shotgun && freshShot && (p == focus || sample - a.lastSeen < 30000))
+                    afterDeath(player, p, a, lastFire, sample, lastGun);
+                continue;
+            }
         }
         const bool recent = sample - a.lastSeen <= 650;
         if (a.lastAim && ((!aimed || p != target) || sample - a.lastAim > 300)) a.finishHoldUp(p);
@@ -187,6 +202,8 @@ void update(Ped player, Time sample, Time now) {
         // Keep watching their recovery while the player is still close.
         if (!recent && i.grounded(s) && !i.occupied() && !i.bleedUntil &&
             distance2(pos(player), pos(p)) > 80.f * 80.f) {
+            if (a.motion.dict || a.ownsEventBlock) a.endReaction(p);
+            a.unlimit(p);
             a.nextHealthCheck = sample + 1500;
             continue;
         }
@@ -210,7 +227,12 @@ void update(Ped player, Time sample, Time now) {
             a.postKnockoutHealth = 0;
         }
         if (!i.neck && hp > 0 && hp == a.health) {
-            const auto part = extraRegion(player, p, a, checkShot, p == focus || sample < a.priorityUntil);
+            // On a snap shot the first health sample may already include
+            // the damage. Only accept this on the firing frame with both
+            // the targeted handle and player damage recorded by the game.
+            const bool snap = firstTargetShot && p == focus;
+            const auto part = extraRegion(player, p, a, checkShot || snap,
+                                          p == focus || sample < a.priorityUntil);
             if (part) {
                 a.sampledFire = lastFire;
                 wound(player, p, a, hp, s, now, freshShot ? lastGun : 0, part);
@@ -240,12 +262,13 @@ void update(Ped player, Time sample, Time now) {
         }
         a.health = hp;
         if (hp > 0 && i.hurt() && !ENTITY::IS_ENTITY_DEAD(p)) {
+            a.lastInjuryCheck = sample;
             updateInjury(player, p, a, now, s, aimed && p == target);
             if (a.closePose && (recent || i.neck)) pose(p, a, now);
             warning |= recent && a.subtitle;
         } else {
             a.closePose = a.subtitle = false;
-            if (a.guarded || a.holdsNeck) a.unguard(p);
+            if (a.guarded || a.ownsEventBlock || a.motion.dict) a.unguard(p);
             if (s.shotgun && (hp <= 0 || i.hurt()) && ENTITY::IS_ENTITY_DEAD(p)) recordDeath(p, a, sample);
         }
     }
@@ -267,7 +290,7 @@ void update(Ped player, Time sample, Time now) {
             // Recent, healthy handles are already checked by the sampler.
             if (sample - a.lastSeen <= 650 && a.health > 0) return false;
             if (!exists(entry.first)) return true;
-            if (a.corpse) return sample - a.lastSeen > 30000;
+            if (a.corpse) return sample - std::max(a.lastSeen, a.deathTime) > 30000;
             if (ENTITY::IS_ENTITY_DEAD(entry.first)) return a.health <= 0 || sample - a.lastSeen > 650;
             return !a.recovered && !a.injury.hurt() && !a.yielded && !a.isolatedUntil && sample - a.lastSeen > 15000;
         });
@@ -277,7 +300,7 @@ void update(Ped player, Time sample, Time now) {
 
 void run() {
     if (!settings.enabled()) {
-        logLine("GTA VI Realism 0.7: all features off. Script stopped before gameplay checks.");
+        logLine("GTA VI Realism 0.8: all features off. Script stopped before gameplay checks.");
         return;
     }
     if (getGameVersion() != 1794606036 || !nativeExists(0x8173B594DC070A03ull) ||
@@ -297,7 +320,7 @@ void run() {
         power.connect(timing, motion);
     }
     if (settings.superhero || settings.interviews || settings.injuries) keyboardHandlerRegister(onKey);
-    showNotification("GTA VI Realism 0.7  /  Made By Rofus");
+    showNotification("GTA VI Realism 0.8  /  Made By Rofus");
     uint32_t previous = 0;
     Time now = 1;
     for (;;) {
@@ -324,7 +347,7 @@ void run() {
             law.reset(actors);
             // Don't leave temporary damage protection on during scripted scenes.
             for (auto& [p, a] : actors) {
-                if ((a.guarded || a.holdsNeck || a.limited) && exists(p)) {
+                if ((a.guarded || a.ownsEventBlock || a.motion.dict || a.limited) && exists(p)) {
                     a.unguard(p);
                     a.unlimit(p);
                 }

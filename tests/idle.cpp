@@ -70,14 +70,15 @@ void keyboardHandlerUnregister(KeyboardHandler) {}
 void drawText(const char* line, float, float, float, uint32_t, int) {
     ++natives;
     sawPhysics |= std::strstr(line, "Ground physics") != nullptr;
-    sawPlayback |= std::strstr(line, "Crawl animation   /   playing") != nullptr;
+    sawPlayback |= std::strstr(line, "Backward crawl   /   playing") != nullptr;
 }
 void drawRect(float, float, float, float, uint32_t) { ++natives; }
 void showNotification(const char*) { assert(hotkeyOnly); }
 void logLine(const char* line) {
     // The hotkey-only mock intentionally supplies no mapped game image.
     if (hotkeyOnly && std::strstr(line, "unsupported player movement layout")) return;
-    if (hotkeyOnly && (std::strstr(line,"both leg sides") || std::strstr(line,"crawl dictionary") ||
+    if (hotkeyOnly && (std::strstr(line,"both leg sides") || std::strstr(line,"backward crawl") ||
+                        std::strstr(line,"neck reaction") || std::strstr(line,"neck clips") ||
                         std::strstr(line,"get-up attempt"))) return;
     assert(std::strstr(line, "all features off"));
     ++stops;
@@ -195,15 +196,42 @@ int wmain(int argc, wchar_t** argv) {
     std::puts("Opposite foot without HP loss, no blackout, missing nearby snapshot and late get-up passed.");
     realism::onKey(VK_F6, 0, 0, FALSE, FALSE, FALSE, FALSE);
     assert(realism::injuryPanel);
-    realism::drawInjuries(victim, 28390, 28390);
+    realism::drawInjuries({}, 28390, 28390);
     assert(sawPhysics && !sawPlayback);
-    survivor.crawlActive = true;
+    survivor.motion.dict = realism::ground::backward[0].dict;
     realism::drawInjuries(victim, 28400, 28400);
     assert(!sawPlayback);
-    survivor.crawlConfirmed = true;
+    survivor.motion.confirmed = true;
     realism::drawInjuries(victim, 28500, 28500);
     assert(sawPlayback);
     realism::onKey(VK_F6, 0, 0, FALSE, FALSE, FALSE, FALSE);
     assert(!realism::injuryPanel);
-    std::puts("F6 status distinguishes physics, a pending animation and confirmed playback.");
+    std::puts("F6 follows a downed actor outside the nearby list and distinguishes confirmed playback.");
+
+    // A hit on the first frame of targeting may precede the HP baseline.
+    realism::Actor firstFrame;
+    bone = realism::tag("skel_r_foot");
+    assert(!realism::extraRegion(user, victim, firstFrame, false, true));
+    assert(!realism::extraRegion(user, victim, firstFrame, true, false));
+    assert(realism::extraRegion(user, victim, firstFrame, true, true) == bone);
+    firstFrame.lastBone = bone;
+    assert(!realism::extraRegion(user, victim, firstFrame, true, true));
+    firstFrame.lastBone = 0;
+    bone = realism::tag("skel_neck0");
+    assert(realism::extraRegion(user, victim, firstFrame, true, true) == bone);
+
+    // Check an NPC removed from the live list by the engine, then
+    // observed alive again on the same handle. No second health drop.
+    s.shotgun = true;
+    survivor.motion = {};
+    hp = 0;
+    bone = 0;
+    gettingUp = false;
+    realism::update(user, 30200, 30200);
+    assert(survivor.corpse);
+    hp = 40;
+    gettingUp = true;
+    realism::update(user, 30800, 30800);
+    assert(!survivor.corpse && survivor.injury.grounded(s) && falls == 2);
+    std::puts("First-frame targeting, stale hits and restored two-foot state passed.");
 }

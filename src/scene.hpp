@@ -73,16 +73,31 @@ struct ByHandle {
         return a.a < b.a || (a.a == b.a && a.b < b.b);
     }
 };
+enum class Reaction { None, Backward, NeckStanding, NeckDown };
+struct Motion {
+    Reaction kind = Reaction::None;
+    unsigned choice = 0;
+    Hash dict = 0, clip = 0;
+    Time check = 0, retry = 0, started = 0;
+    bool confirmed = false, waiting = false, reported = false;
+    void stop(Ped p) {
+        if (dict && nativeExists(0x2BF15FF56800C95Eull))
+            TASK::STOP_ANIM_TASK(p, static_cast<int>(dict), static_cast<int>(clip), .15f);
+        *this = {};
+    }
+};
+
 struct Actor {
     bool police = false;
     int health = 0;
     Injury injury;
-    Time lastSeen = 0, lastAim = 0, nextSurrender = 0, nextFlee = 0, nextHealthCheck = 0;
+    Time lastSeen = 0, lastInjuryCheck = 0, lastAim = 0, nextSurrender = 0, nextFlee = 0, nextHealthCheck = 0;
     bool yielded = false, blockedWeapons = false, slowed = false;
     Time isolatedUntil = 0, nextPhoneCheck = 0, defenseUntil = 0, nextCombat = 0, nextBurst = 0;
     bool disarmed = false, standingFallback = false;
-    bool crawlTried = false, crawlActive = false;
-    Time checkCrawl = 0, nextFall = 0, sampledFire = 0;
+    Motion motion;
+    bool neckLow = false, ownsEventBlock = false;
+    Time nextFall = 0, sampledFire = 0, nextHold = 0;
     Hash lastBone = 0;
     int headIndex = -2, footIndex = -2;
     void finishHoldUp(Ped p) {
@@ -98,15 +113,25 @@ struct Actor {
     int postKnockoutHealth = 0;
     bool floor = false, guarded = false, knocked = false, closePose = false;
     bool subtitle = false;
-    bool corpse = false, holdsNeck = false, limited = false, poseVerified = false;
-    bool crawlConfirmed = false;
+    bool corpse = false, limited = false, poseVerified = false;
     int neckIndex = -2, chestIndex = -2, leftIndex = -2, rightIndex = -2;
     int wrist[2]{-2, -2};
     Time poseStart = 0, poseProbe = 0, lastWound = 0, deathTime = 0, nextWakeCheck = 0;
     unsigned poseVariant = 0;
-    void releaseNeck(Ped p) {
-        if (holdsNeck) PED::SET_PED_CAN_RAGDOLL(p, TRUE);
-        holdsNeck = false;
+    // Only undo event blocking we enabled. Avoid competing with the
+    // ambient threat/surrender task for control of both arms.
+    void protectReaction(Ped p) {
+        if (!ownsEventBlock && nativeExists(0x0FCD5772D974C514ull) &&
+            nativeExists(0x9268240B607556B2ull) && !PED::_GET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p)) {
+            PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p, TRUE);
+            ownsEventBlock = true;
+        }
+    }
+    void endReaction(Ped p) {
+        motion.stop(p);
+        if (ownsEventBlock) PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p, FALSE);
+        ownsEventBlock = false;
+        nextHold = 0;
     }
     void limit(Ped p, float rate) {
         PED::SET_PED_MAX_MOVE_BLEND_RATIO(p, rate);
@@ -117,7 +142,7 @@ struct Actor {
         limited = false;
     }
     void unguard(Ped p) {
-        releaseNeck(p);
+        endReaction(p);
         if (guarded) ENTITY::SET_ENTITY_CAN_BE_DAMAGED(p, TRUE);
         guarded = false;
     }
@@ -139,7 +164,7 @@ struct Actor {
             PED::SET_PED_MOVE_RATE_OVERRIDE(p, 1.f);
             PED::_FAKE_SET_PED_LOCO_INJURED(p, FALSE, 0.f);
         }
-        if (injury.occupied() || threatened || crawlActive) TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
+        if (injury.occupied() || threatened) TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
     }
 };
 using Actors = std::map<Ped,Actor,ByHandle>;
