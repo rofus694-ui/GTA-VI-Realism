@@ -2,7 +2,7 @@
 
 <sub>Made By Rofus</sub>
 
-**[Download GTA VI Realism for Windows](https://github.com/rofus694-ui/GTA-VI-Realism/raw/main/download/GTA-VI-Realism.zip)** · Alpha 0.8 · Story Mode free roam
+**[Download GTA VI Realism for Windows](https://github.com/rofus694-ui/GTA-VI-Realism/raw/main/download/GTA-VI-Realism.zip)** · Alpha 0.9 · Story Mode free roam
 
 GTA VI Realism changes how nearby witnesses, officers and injured NPCs react. Use the Windows configurator to choose features and tune the timing and probabilities.
 
@@ -12,7 +12,7 @@ This alpha targets **Xbox Series 1.0.2.1 in VODKA on Windows x64**. The build, i
 
 1. Close the game and extract the [download ZIP](https://github.com/rofus694-ui/GTA-VI-Realism/raw/main/download/GTA-VI-Realism.zip).
 2. Open **RealismConfigurator.exe**. Check the detected folder against **VODKA → Mods → Open folder**. Use **Change folder** if needed.
-3. Pick your settings and click **Install mod**. For an existing installation, use **Save changes** in the new configurator to update. Start Story Mode and look for the GTA VI Realism 0.8 notification.
+3. Pick your settings and click **Install mod**. For an existing installation, use **Save changes** in the new configurator to update. Start Story Mode and look for the GTA VI Realism 0.9 notification.
 
 The app installs `GTAVIRealism.asi` and `GTAVIRealism.ini`. It includes ViceHook 0.10.1 and keeps an existing copy if present. If you also use Simple Menu, switch off No Cops and Dumber Cops while testing reports.
 
@@ -22,13 +22,15 @@ To check a recurring hitch, click **Disable all**, then **Save changes** and sta
 
 ![Windows configurator showing the Superhero controls](configurator.png)
 
-## What's new in 0.8
+## What's new in 0.9
 
 - **Backward crawl** uses GTA VI's own downed leg movements. When both sides are injured, the mod checks playback again after waking, an interrupted animation or a get-up attempt. It never teleports the NPC. The exact pose and how far the NPC moves depend on the clip, character and surroundings.
 - **Neck wounds** use different clips for standing and grounded NPCs. The mod leaves a fall in progress alone and temporarily blocks ordinary ambient reactions such as surrender. Starting a clip late never extends the five-second timer.
 - No changes to `anim.rpf` or the base game are needed.
 
-- Each blackout lasts **10–20 game seconds**. The plugin chooses once per blackout. The old `Unconscious` value is ignored. **First critical hit** still controls the chance of a blackout.
+- A nonfatal leg or foot hit and injuries to both arms now lead to a **ten-second blackout** after five seconds of distress. Extra hits during a blackout still do damage without extending the timer. F6 shows the countdown and whether a blackout is pending. The old `Unconscious` value is ignored.
+- The mod no longer raises minimum injury severity, stretches the game's bleed-out time to an hour, disables incoming damage or resets a survivor's health on wake-up. A lethal follow-up on a recovering NPC stays lethal.
+- **Superhero** can switch to 20% world speed with movement assistance on foot if the game rejects the usual player speed correction.
 - **F6** toggles the injury display. Use **F7** if Superhero already uses F6. This works in Story Mode free roam with **Persistent injuries** enabled. Aim at an NPC or leave the display on to follow the most recent injury.
 - **Legs** shows which sides the mod recorded, including foot hits. Look for **Legs Both** and **Backward crawl / playing** after wake-up. **Checking backward crawl** means loading or playback confirmation is pending. **Ground physics** is the fallback. The game may still override an injury task.
 - **Neck / standing clip playing** and **Neck / ground clip playing** mean the game confirmed the selected animation. The overlay can also show hand targeting or physics if the game declines the clip.
@@ -39,7 +41,7 @@ To check a recurring hitch, click **Disable all**, then **Save changes** and sta
 
 - **Robbery handovers** now stay under the game's control. The mod stops sending hands-up commands to ordinary robbery targets. Changing targets releases the previous weapon restriction. Nearby people can still panic or run.
 - **Officer self-defense** is on by default for new installs. It also turns on when updating with witnesses or radio enabled. A nearby officer with a clear view can engage immediately if you aim at them, they see you fire with a weapon drawn, or you are wanted with a weapon out. The five-second timer still applies to backup. Actual firing depends on line of sight, the officer's weapon and the game AI.
-- **First critical hit** under **Injuries** controls the chance of a blackout. The default is **35%**. The first critical body or limb hit can cause panic without a blackout. Subsequent critical hits after that reaction can still knock the person out. Head and neck rules are separate.
+- **First critical hit** under **Injuries** controls the chance of a blackout. The default is **35%**. This chance applies to an initial critical torso or single-arm hit. Legs, feet and both arms always trigger the reaction if the NPC survives. Subsequent critical hits after that reaction can still knock the person out. Head and neck rules are separate.
 
 ## Store robbery questions
 
@@ -51,19 +53,19 @@ Turn on **Police & witnesses → Store robbery questions**. During a search foll
 
 ## Injury reactions
 
-All times use the game clock. Slow motion stretches them in real time. The plugin reacts on the first available gameplay frame at or after each deadline.
+Injury timers follow active play time, including in slow motion. The plugin reacts on the first available gameplay frame at or after each deadline. Police timers still use the game's clock.
 
 | Situation | Reaction |
 | --- | --- |
 | Light hit | About 2.5 seconds on the ground, then an injured walk. Repeated hits worsen the gait. Each hit from the fourth onward has a 35% chance to start a 12-second bleed-out. |
-| Critical hit | Five seconds of panic and pain cries. When a blackout is due, nearby NPCs get a short warning subtitle. Blackouts last 10–20 game seconds. |
+| Critical hit | Five seconds of panic and pain cries. When a blackout is due, nearby NPCs get a short warning subtitle. Blackouts last ten seconds. |
 | Legs and feet | One injured side keeps the limp. Two injured sides use a backward movement while awake. If a clip is interrupted, the mod can retry or try another clip. When playback fails it checks for standing or walking and requests a physics reaction. Some NPCs may lie still. |
 | Hands and arms | Injuries persist after waking. The other hand tries to support the wrist. For a forearm or elbow injury, the injured arm folds across the waist and the other hand supports the elbow. This takes priority over a wrist injury. The mod also restricts weapons and calls and interrupts climbs, vaults and ladder use. |
-| Neck | On a detected player neck shot, the plugin tries to reverse an instant death, temporarily protects the NPC from further damage and sets a single five-second deadline. It requests the game's neck injury animation, plays pain cries and adds a synthesized gasp within 12 m. If standing playback fails, the mod tries to place the NPC's hands near the neck. **Pain sounds** controls both effects. The gasp uses Windows audio. |
+| Neck | On a detected player neck shot, the plugin tries to delay the initial fatal reaction for five seconds. Further damage may end it sooner. It requests the game's neck injury animation, plays pain cries and adds a synthesized gasp within 12 m. If standing playback fails, the mod tries to place the NPC's hands near the neck. **Pain sounds** controls both effects. The gasp uses Windows audio. |
 
 ## Superhero
 
-Press **F2** in free roam to slow the world to **5% speed**. NPC animations and physics, including reactions to punches and gunshots, follow the game clock. The plugin measures the distance you cover in real time and adjusts your character's ground movement while walking, running or sprinting. The correction takes a few steps to settle. Jumping, climbing, swimming and riding in vehicles are outside its scope.
+Press **F2** in free roam to slow the world to **5% speed**. NPC animations and physics, including reactions to punches and gunshots, follow the game clock. The plugin measures the distance you cover in real time and adjusts your character's ground movement while walking, running or sprinting. The correction takes a few steps to settle. If the override is unavailable or too slow at maximum rate, **Movement assist** switches to 20% world speed and uses small horizontal pushes while you are already moving on the ground. It stops applying force when you stop moving or leave the ground. Jumping, climbing, swimming and riding in vehicles are outside its scope.
 
 Use your usual fire button, including holding it for automatic weapons. The game handles firing, ammunition, projectiles and impacts. Some weapon cooldowns, paired melee animations and reloads may still follow world time. For a speed check, run straight on open ground for a few seconds. Look for the Superhero movement reading in `mods\ViceHook.log`.
 
@@ -83,7 +85,7 @@ The plugin skips nearby NPC checks when no feature needs them. With only Superhe
 | Vehicle identification | During a chase, if every observing officer dies before reporting, the mod attempts to remove that model from the vehicle description. A completed report protects the model for that chase. |
 | Intimidation | Aim within 1 m of an armed civilian. They have a 10% chance to keep their normal combat response, rising to 50% in detected groups of four or more. Officers use their own threat response. |
 | After a knockout | With injuries and intimidation on, aim directly at a recovered civilian on foot to make them raise their hands or cower. This works beyond the usual close range. Lower your gun and they can flee with the same injuries. |
-| Persistent injuries | A detected head hit has a 70% fatality target. Survivors get a 10–20 second knockout. Critical limb injuries have a separate first-hit blackout chance. Waking retains limb injuries for the life of the tracked NPC. |
+| Persistent injuries | A detected head hit has a 70% fatality target. Survivors get a ten-second blackout. Waking retains limb injuries for the life of the tracked NPC. |
 | Shotgun limb loss | A player shotgun hit can trigger the game's own limb effect on the struck part. A fresh leg hit after an NPC dies can also trigger it if the game records the player and bone. The game controls the timing of the wound textures and particles. |
 | Police intervention | Off by default. An officer who sees an NPC attack you first can engage the attacker when you have no wanted level. |
 
@@ -111,12 +113,12 @@ To check the timer layout against a local copy of the supported build, run `buil
 
 The cached mission check uses the controller and runner layout documented in [ViceHook's story flow source](https://github.com/0x000NULL/vicehook/blob/01ab183/src/flow.cpp).
 
-Animation names and IDs were checked against the [GTA VI Native DB clip catalogue](https://github.com/OnlyMoisties/gta6-native-db/blob/main/names/anims.tsv) and the [GTA VI dictionary list](https://github.com/DurtyFree/gta-vi-data-dumps/blob/main/animDicts.json). The [VISE animation layout notes](https://github.com/letilav0/VISE/blob/main/docs/re-deep/ped-flags-anims-tasks-1.0.2.1.md) and [ragdoll tests](https://github.com/letilav0/VISE/blob/main/docs/re-deep/outfits-and-peds-tasks-1.0.2.1.md) informed the task requests. [Ped Damage Overhaul for RDR2](https://github.com/HJHughJanus/PedDamageOverhaulRDR2) was another reference for leg injury reactions.
+Animation names and IDs were checked against the [GTA VI Native DB clip catalogue](https://github.com/OnlyMoisties/gta6-native-db/blob/main/names/anims.tsv) and the [GTA VI dictionary list](https://github.com/DurtyFree/gta-vi-data-dumps/blob/main/animDicts.json). The [VISE animation player](https://github.com/letilav0/VISE/blob/main/plugins/vise-menu/src/trainer.cpp) and its [playback checks](https://github.com/letilav0/VISE/blob/main/plugins/vise-menu/src/anim_player.hpp) informed the primary task check and streaming timeouts. The [VISE animation layout notes](https://github.com/letilav0/VISE/blob/main/docs/re-deep/ped-flags-anims-tasks-1.0.2.1.md) and [ragdoll tests](https://github.com/letilav0/VISE/blob/main/docs/re-deep/outfits-and-peds-tasks-1.0.2.1.md) informed the task requests. [Ped Damage Overhaul for RDR2](https://github.com/HJHughJanus/PedDamageOverhaulRDR2) was another reference for leg injury reactions.
 
 Ground reactions use the injury controls documented in [OverkillVI](https://github.com/WinterMeat/OverkillVI/blob/main/overkill_core.hpp). Arm poses use inverse kinematics with [the SET_IK_TARGET interface](https://gta6.gg/natives/0x903113263CD8863E/) and experimental [arm indices](https://cfxnatives.dev/natives/SET_IK_TARGET). The warning and interview lines are subtitles without recorded dialogue.
 
 Hand and elbow poses and the fallback neck gesture use procedural hand targets. The ZIP contains no third-party animation files or reference clips.
 
-The shotgun integration uses game interface research published by [bbc-mods](https://github.com/fxceless/bbc-mods/blob/7bd9aadd38333dccaf5fc6fa9d39ff86602fc47a/mods/chainsaw/src/rva.rs#L1911) and [OverkillVI](https://github.com/WinterMeat/OverkillVI). [OverkillVI's timer notes](https://github.com/WinterMeat/OverkillVI/blob/main/overkill_core.hpp) informed the minimum time step check. [QuicksilverVI](https://github.com/ApolloVulpez/QuicksilverVI) inspired the 5% speed target.
+The shotgun integration uses game interface research published by [bbc-mods](https://github.com/fxceless/bbc-mods/blob/7bd9aadd38333dccaf5fc6fa9d39ff86602fc47a/mods/chainsaw/src/rva.rs#L1911) and [OverkillVI](https://github.com/WinterMeat/OverkillVI). [OverkillVI's timer notes](https://github.com/WinterMeat/OverkillVI/blob/main/overkill_core.hpp) informed the minimum time step check. [QuicksilverVI](https://github.com/ApolloVulpez/QuicksilverVI) inspired the 5% speed target. The [Kerosene movement tests](https://github.com/ACDevkit/Kerosene/blob/main/src/player.cpp) informed the grounded movement fallback.
 
 Built with [ViceHook](https://github.com/0x000NULL/vicehook) and the [GTA VI NativeDB](licenses/ViceHook-Notices.md). The police model IDs and identification layout are adapted from [Kerosene](https://github.com/ACDevkit/Kerosene) and [Gamen0ut's vehicle identification research](https://kerosene.gg/research/player/heat/). Bone classification follows the [GTA VI bone tag reference](https://hexm.net/gta6-bones/). Third-party licenses are in [licenses](licenses).

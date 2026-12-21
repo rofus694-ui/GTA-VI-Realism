@@ -57,7 +57,7 @@ uint64_t* nativeCall() {
         case 0x9268240B607556B2ull: eventsBlocked = args[2] != 0; break;
         case 0xAC5CC2B9B89CEBAFull: ++released; break;
         case 0x593B6EB7211B62A3ull:
-            assert(static_cast<Hash>(args[2]) == lastDict && static_cast<Hash>(args[3]) == lastClip);
+            assert(args[4] == 1 && static_cast<Hash>(args[2]) == lastDict && static_cast<Hash>(args[3]) == lastClip);
             result[0] = activeClip;
             break;
         case 0xB818030E885E113Aull: {
@@ -85,7 +85,7 @@ uint64_t* nativeCall() {
         case 0x716F71EAC14E0161ull: ++cowers; break;
         case 0x9202831602BAE8A5ull: ++flights; fleeing = true; break;
         case 0xA7167B7E74C34F7Eull: ++limps; break;
-        case 0x5AF5C62EF7A407F0ull: break;
+        case 0x5AF5C62EF7A407F0ull: case 0xA61F8F084BE6748Aull: break;
         case 0xF6740262543ACD06ull: result[0] = wanted; break;
         case 0xD2DC5E5303200848ull: result[0] = seesPlayer[args[0]]; break;
         case 0xC6E004E4798B2EC7ull: disabled = args[2] != 0; break;
@@ -120,7 +120,7 @@ uint64_t* nativeCall() {
         case 0xAD75FD1766BA5C1Dull: result[0] = found; break;
         case 0xEEACAC53A52DC2BFull: ++turns; break;
         case 0xA44F6468DBED263Full: break;
-        case 0xA95AB1D54ED7C88Full: canFall = args[2] != 0; break;
+        case 0xA95AB1D54ED7C88Full: canFall = args[2] != 0; if (!canFall) ragdoll = false; break;
         case 0xBD882D146BFE0D2Dull: case 0x126CE6A66E641EC1ull: break;
         case 0xB23102F044E65382ull: playerDamage = false; ++resets; break;
         case 0xEEBC537984918413ull: result[0] = playerDamage; break;
@@ -279,17 +279,19 @@ int main() {
     settings.pain = false;
     settings.shotgun = false;
     settings.blackout = 100;
-    a.injury.mark(realism::Hit::LeftLeg, true, 1000, 30, 45, 99, 0, 35);
+    a.injury.mark(realism::Hit::LeftLeg, true, 1000, 45, 99, 0, 35);
     auto injury = [&](int time, bool aimed) {
         realism::updateInjury(player, civilian, a, time, settings, aimed);
     };
     injury(5999, true);
     assert(!blackouts && a.subtitle);
     injury(6000, true);
-    assert(blackouts == 1 && a.injury.wake == 26000);
-    injury(25999, true);
+    assert(blackouts == 0 && falls == 1 && a.sleeping && a.injury.wake == 16000 && vulnerable);
+    injury(15999, true);
     assert(!hands && !flights);
-    injury(26000, true);
+    ragdoll = true;
+    injury(16000, true);
+    assert(!ragdoll && canFall && !a.sleepPhysics && !a.floor);
     assert(a.threatened && a.yielded && hands == 1 && !flights);
     injury(36200, true);
     assert(hands == 1 && !flights);
@@ -299,23 +301,23 @@ int main() {
     assert(hands == 2 && !fleeing && a.yielded);
     injury(36500, false);
     assert(flights == 2 && fleeing);
-    a.injury.mark(realism::Hit::RightLeg, true, 37000, 30, 33, 99, 0, 35);
+    a.injury.mark(realism::Hit::RightLeg, true, 37000, 33, 99, 0, 35);
     auto beforeWake = revived;
     injury(42000, false);
-    // Reproduce the unscripted get-up roughly 16 seconds after the hit.
+    // Reproduce the unscripted get-up 6 seconds after the hit.
     gettingUp = true;
-    injury(53000, false);
-    assert(falls == 1 && a.injury.wake == 62000 && blackouts == 1);
-    injury(53130, false);
-    assert(falls == 1);
+    injury(48000, false);
+    assert(falls == 3 && a.injury.wake == 52000 && blackouts == 0);
+    injury(48130, false);
+    assert(falls == 3);
     gettingUp = false;
     walking = true;
-    injury(62000, false);
-    assert(falls == 2 && beforeWake == revived);
+    injury(52000, false);
+    assert(falls == 4 && beforeWake == revived && !a.sleeping && a.recovered);
     walking = false;
-    assert(flights == 2 && !a.yielded && level == 5 && !fleeing && a.floor);
+    assert(flights == 2 && !a.yielded && level == 0 && !fleeing && a.floor);
     injury(72400, true);
-    assert(!cowers && !fleeing && a.threatened && level == 5);
+    assert(!cowers && !fleeing && a.threatened && level == 0);
     injury(73200, false);
     assert(!fleeing && !a.yielded && flights == 2);
     realism::ground::reset();
@@ -331,27 +333,29 @@ int main() {
     gettingUp = false;
     activeClip = true;
     injury(75400, false);
-    assert(clipStarts == 1 && falls == 2 && a.motion.confirmed);
+    assert(clipStarts == 1 && falls == 4 && a.motion.confirmed);
     activeClip = false;
     injury(76200, false);
     assert(clipStarts == 2 && !a.motion.confirmed && lastDict == 0x729F4FE4u);
     injury(76600, false);
+    assert(clipStarts == 2 && !a.motion.confirmed);
+    injury(78200, false);
     assert(clipStarts == 3 && lastDict == 0xFF4CCC0Bu);
-    injury(77000, false);
+    injury(80200, false);
     assert(clipStarts == 4 && lastDict == 0x506C0B7Eu);
     walking = true;
-    injury(77400, false);
-    assert(clipStarts == 4 && falls == 3 && !a.motion.dict);
+    injury(82200, false);
+    assert(clipStarts == 4 && falls == 5 && !a.motion.dict);
     walking = false;
-    injury(77500, false);
+    injury(82300, false);
     assert(clipStarts == 4);
-    injury(80000, false);
+    injury(85000, false);
     assert(clipStarts == 5 && streams == 3);
     activeClip = gettingUp = true;
-    injury(80600, false);
+    injury(85600, false);
     assert(!a.motion.confirmed && clipStarts == 6 && stops == 1);
     gettingUp = false;
-    injury(81000, false);
+    injury(86000, false);
     assert(a.motion.confirmed && !a.yielded && flights == 2);
     a.release(civilian);
     assert(level == 0 && !eventsBlocked && !a.motion.dict && stops == 2);
@@ -369,7 +373,7 @@ int main() {
     };
     beforeWake = revived;
     shotAt("skel_spine3", 100, 94, 74000);
-    assert(a.floor && !a.injury.wake && !a.injury.panicUntil && level == 5);
+    assert(a.floor && !a.injury.wake && !a.injury.panicUntil && level == 0);
     injury(76499, false);
     assert(!fleeing && a.floor);
     injury(76500, false);
@@ -379,7 +383,7 @@ int main() {
     assert(!a.injury.wake && a.injury.panicUntil == 82000 && weaponsBlocked);
     shotAt("skel_r_forearm", 50, 43, 78800);
     injury(82000, false);
-    assert(a.injury.wake >= 92000 && a.injury.wake <= 102000 && blackouts == 2);
+    assert(a.injury.wake == 92000 && a.sleeping && blackouts == 0);
     injury(112000, false);
     realism::pose(civilian, a, 112000);
     assert(poses == 2 && a.injury.leftArm && a.injury.rightArm);
@@ -392,7 +396,7 @@ int main() {
     a = {};
     dead[2] = true;
     shotAt("skel_neck_1", 80, 0, 113000);
-    assert(hp > 0 && !dead[2] && !vulnerable && canFall && eventsBlocked);
+    assert(hp > 0 && !dead[2] && vulnerable && canFall && eventsBlocked);
     assert(lastDict == 0x4EC080ABu && lastClip == 0x71C21326u && duration == 5000);
     injury(117999, true);
     realism::pose(civilian, a, 117999);
@@ -431,7 +435,7 @@ int main() {
         const auto hand = realism::tag(left ? "skel_l_hand" : "skel_r_hand");
         const auto elbow = realism::tag(left ? "skel_l_forearm" : "skel_r_forearm");
         realism::Injury test;
-        test.mark(side, false, 1, 15, 80, 90, 99, 35);
+        test.mark(side, false, 1, 80, 90, 99, 35);
         test.noteArm(side, hand);
         assert(realism::gesture::style(test) == Style::Hand);
         auto wrist = realism::gesture::target(test, left, 1200);
@@ -446,10 +450,7 @@ int main() {
         assert(realism::gesture::style(test) == Style::Neck);
         assert(realism::gesture::target(test, left, 1000).z > -.06f);
     }
-    for (int j = 0; j < 500; ++j) {
-        const int time = realism::blackoutLength();
-        assert(time >= 10 && time <= 20);
-    }
+    static_assert(realism::Injury::sleepMs == 10000);
     a = {};
     dead[2] = true;
     playerDamage = true;
@@ -469,19 +470,25 @@ int main() {
     assert(!post(120400, 512) && !post(120800, 512) && effects == 1);
     dead[2] = false;
     assert(!post(121100, 512));
-    std::puts("Wrist support, elbow priority, neck guard cleanup, blackout range and fresh post-death hits passed.");
+    std::puts("Wrist support, elbow priority, neck cleanup, fixed blackouts and fresh post-death hits passed.");
     a = {};
     hp = 63;
-    a.injury.mark(realism::Hit::LeftArm, true, 130000, 18, hp, 90, 0, 100);
+    a.injury.mark(realism::Hit::LeftArm, true, 130000, hp, 90, 0, 100);
     injury(135000, false);
-    const int firstCollapse = blackouts;
+    const int firstCollapse = falls;
     gettingUp = true;
-    injury(146000, false);
-    injury(146050, false);
-    assert(blackouts == firstCollapse + 1 && a.injury.wake == 153000);
+    injury(143000, false);
+    injury(143050, false);
+    assert(falls == firstCollapse + 1 && a.injury.wake == 145000 && blackouts == 0);
     gettingUp = false;
-    injury(153000, false);
-    assert(a.recovered && !a.injury.wake);
+    injury(145000, false);
+    assert(a.recovered && !a.injury.wake && vulnerable && !a.sleeping && !eventsBlocked);
+    a.police = true;
+    dead[2] = true;
+    hp = 0;
+    realism::wound(player, civilian, a, 0, settings, 145100, 0x63701876, realism::tag("skel_neck0"));
+    assert(hp == 0 && dead[2] && !a.injury.neck && vulnerable);
+    dead[2] = false;
     a.release(civilian);
     std::puts("Leg sides, floor recovery, arm guarding, climbing, delayed collapse and neck timer passed.");
 

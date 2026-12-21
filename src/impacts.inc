@@ -2,7 +2,8 @@
 // Only consume new player damage after the original death has been recorded.
 inline void recordDeath(Ped p, Actor& a, Time sample) {
     if (a.corpse) return;
-    a.unguard(p);
+    a.endReaction(p);
+    a.sleeping = false;
     a.corpse = true;
     a.deathTime = sample;
     a.health = 0;

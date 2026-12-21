@@ -42,24 +42,26 @@ int main() {
     assert(classify(tag("skel_l_foot")) == Hit::LeftLeg);
     for (int n = 0; n < 100; ++n) {
         Injury yellow;
-        yellow.mark(Hit::LeftLeg, true, 1000, 30, 40, 99, n, s.blackout);
+        yellow.mark(Hit::Other, true, 1000, 40, 99, n, s.blackout);
         assert(yellow.willCollapse == (n < 35) && !yellow.collapse(5999));
         assert(yellow.collapse(6000) == (n < 35));
-        assert(yellow.left && !yellow.right && (yellow.wake != 0) == (n < 35));
-        yellow.awaken(36000);
-        yellow.mark(Hit::RightLeg, true, 37000, 30, 20, 99, 99, s.blackout);
-        assert(yellow.grounded(s) && yellow.collapse(42000));
+        assert((yellow.wake != 0) == (n < 35));
+        for (auto part : {Hit::LeftLeg, Hit::RightLeg}) {
+            Injury leg;
+            leg.mark(part, n % 2 == 0, 500, 60, 99, n, 0);
+            assert(leg.willCollapse && !leg.collapse(5499));
+            assert(leg.collapse(5500) && leg.wake == 15500);
+            leg.mark(Hit::RightLeg, true, 12000, 50, 90, 0, 100);
+            assert(leg.wake == 15500 && !leg.awaken(15499) && leg.awaken(15500));
+        }
     }
-    for (int seconds = 9; seconds <= 21; ++seconds) {
-        const auto duration = 1000ull * std::clamp(seconds, 10, 20);
-        Injury body, head;
-        body.mark(Hit::LeftArm, true, 500, seconds, 50, 90, 0, 100);
-        assert(body.collapse(5500));
-        assert(body.wake == 5500 + duration);
-        assert(!body.awaken(body.wake - 1) && body.awaken(body.wake));
-        head.mark(Hit::Head, true, 500, seconds, 50, 90, 0, 100);
-        assert(head.wake == 500 + duration);
-    }
+    Injury arms, head;
+    arms.mark(Hit::LeftArm, true, 100, 54, 90, 99, 0);
+    assert(!arms.willCollapse);
+    arms.mark(Hit::RightArm, false, 300, 53, 90, 99, 0);
+    assert(arms.collapse(5100) && arms.wake == 15100);
+    head.mark(Hit::Head, true, 500, 50, 90, 0, 100);
+    assert(head.wake == 10500);
     assert(s.statusKey() == VK_F6);
     s.heroKey = VK_F6;
     assert(s.statusKey() == VK_F7);
@@ -69,30 +71,30 @@ int main() {
     assert(neck.remainingHealth(6999, 23) == 23 && !neck.canCall(s));
     assert(!neck.due(6999) && neck.due(7000) && neck.remainingHealth(7000, 100) == 0);
     Injury wound;
-    wound.mark(Hit::LeftLeg, true, 500, 30, 55, 90, 0, 35);
+    wound.mark(Hit::LeftLeg, true, 500, 55, 90, 0, 35);
     assert(!wound.canCall(s) && wound.legs() == 1 && !wound.wake);
-    wound.mark(Hit::LeftLeg, true, 1500, 30, 45, 80, 0, 35);
+    wound.mark(Hit::LeftLeg, true, 1500, 45, 80, 0, 35);
     assert(!wound.collapse(5499) && wound.collapse(5500));
-    assert(!wound.awaken(25499) && wound.awaken(25500));
+    assert(!wound.awaken(15499) && wound.awaken(15500));
     assert(wound.legs() == 1 && wound.canCall(s) && wound.rate() == 0.55f);
-    wound.mark(Hit::RightArm, false, 36000, 30, 40, 90, 0, 35);
-    wound.mark(Hit::LeftArm, false, 36200, 30, 39, 35, 0, 35);
+    wound.mark(Hit::RightArm, false, 36000, 40, 90, 0, 35);
+    wound.mark(Hit::LeftArm, false, 36200, 39, 35, 0, 35);
     assert(wound.leftArm && wound.rightArm && !wound.bleedUntil);
-    wound.mark(Hit::RightLeg, false, 36500, 30, 38, 34, 0, 35);
+    wound.mark(Hit::RightLeg, false, 36500, 38, 34, 0, 35);
     assert(!wound.canCall(s) && wound.legs() == 2);
     assert(wound.remainingHealth(42500, 38) == 19 && wound.remainingHealth(48500, 38) == 0);
     wound.startNeck(44500);
     assert(wound.bleedUntil == 49500 && wound.neck && !wound.downUntil);
     Injury light;
-    light.mark(Hit::Other, false, 200, 30, 98, 99, 0, 35);
+    light.mark(Hit::Other, false, 200, 98, 99, 0, 35);
     float speed = light.rate(), limp = light.limp();
-    light.mark(Hit::Other, false, 300, 30, 92, 99, 0, 35);
+    light.mark(Hit::Other, false, 300, 92, 99, 0, 35);
     assert(!light.wake && !light.panicUntil && light.downUntil == 2800);
     assert(light.rate() < speed && light.limp() > limp);
     Injury out;
-    out.mark(Hit::Head, true, 200, 30, 50, 90, 0, 35);
-    out.mark(Hit::LeftLeg, false, 5500, 30, 48, 90, 0, 35);
-    out.mark(Hit::RightLeg, false, 6500, 30, 46, 90, 0, 35);
+    out.mark(Hit::Head, true, 200, 50, 90, 0, 35);
+    out.mark(Hit::LeftLeg, false, 5500, 48, 90, 0, 35);
+    out.mark(Hit::RightLeg, false, 6500, 46, 90, 0, 35);
     assert(out.awaken(30200) && out.legs() == 2);
     heat::Record r{};
     r.count = r.marker = 1;

@@ -77,7 +77,7 @@ void showNotification(const char*) { assert(hotkeyOnly); }
 void logLine(const char* line) {
     // The hotkey-only mock intentionally supplies no mapped game image.
     if (hotkeyOnly && std::strstr(line, "unsupported player movement layout")) return;
-    if (hotkeyOnly && (std::strstr(line,"both leg sides") || std::strstr(line,"backward crawl") ||
+    if (hotkeyOnly && (std::strstr(line,"both leg sides") || std::strstr(line,"crawl") ||
                         std::strstr(line,"neck reaction") || std::strstr(line,"neck clips") ||
                         std::strstr(line,"get-up attempt"))) return;
     assert(std::strstr(line, "all features off"));
@@ -109,6 +109,16 @@ int wmain(int argc, wchar_t** argv) {
     assert(stops == 1 && !waits && !keys && !lookups && !natives);
     std::puts("All off: script exited with zero gameplay calls, key handlers, waits or heap searches.");
 
+    realism::RecoveryClock timing;
+    timing.advance(1000, true);
+    for (int frame = 1; frame <= 100; ++frame) timing.advance(1000 + frame * 100ull, true);
+    assert(timing.elapsed == 10001);
+    realism::RecoveryClock fastFrames;
+    fastFrames.advance(1000, true);
+    for (int j = 1; j <= 1000; ++j) fastFrames.advance(1000 + j * 10ull, j % 2 == 0);
+    assert(fastFrames.elapsed == 10001);
+    assert(timing.advance(11100, false) == 10001);
+    assert(timing.advance(21100, true) == 10001);
     s.superhero = hotkeyOnly = true;
     s.heroKey = VK_F2;
     host = ConvertThreadToFiber(nullptr);
@@ -154,15 +164,15 @@ int wmain(int argc, wchar_t** argv) {
     auto& tracked = realism::actors[victim];
     tracked.health = hp;
     tracked.lastSeen = 1000;
-    realism::update(user, 1000, 1000);
+    realism::update(user, 1000, 1000, 1000);
     assert(tracked.priorityUntil == 1400 && tracked.nextHealthCheck == 1130);
     targeting = false;
     hp = 0;
-    realism::update(user, 1033, 1033);
-    assert(hp > 0 && !damageable && tracked.injury.bleedUntil == 6033);
-    realism::update(user, 6032, 6032);
-    assert(hp > 0 && !damageable);
-    realism::update(user, 6033, 6033);
+    realism::update(user, 1033, 1033, 1033);
+    assert(hp > 0 && damageable && tracked.injury.bleedUntil == 6033);
+    realism::update(user, 6032, 6032, 6032);
+    assert(hp > 0 && damageable);
+    realism::update(user, 6033, 6033, 6033);
     assert(!hp && damageable);
     std::puts("Dropped aim target: fatal damage caught on the next frame and released at 5000 game ms.");
 
@@ -175,28 +185,31 @@ int wmain(int argc, wchar_t** argv) {
     targeting = firing = true;
     bone = realism::tag("skel_r_calf");
     hp = 52;
-    realism::update(user, 7000, 7000);
-    assert(survivor.injury.right && !survivor.injury.willCollapse);
+    realism::update(user, 7000, 7000, 7000);
+    assert(survivor.injury.right && survivor.injury.willCollapse);
     firing = false;
-    realism::update(user, 12000, 12000);
-    assert(!survivor.injury.wake && !survivor.injury.panicUntil && survivor.injury.legs() == 1);
+    realism::update(user, 12000, 12000, 12000);
+    assert(survivor.injury.wake == 22000 && survivor.sleeping && survivor.injury.legs() == 1);
     // Another actual shot registered on the other foot, with no HP change.
     bone = realism::tag("skel_l_foot");
     firing = true;
-    realism::update(user, 12300, 12300);
+    realism::update(user, 12300, 12300, 12300);
     assert(survivor.injury.grounded(s) && survivor.injury.hits == 2);
     // No target or nearby list entries while the actor tries to get back up.
     targeting = firing = false;
-    realism::update(user, 14800, 14800);
+    realism::update(user, 14800, 14800, 14800);
+    realism::update(user, 21999, 12499, 21999);
+    assert(survivor.sleeping && survivor.injury.wake == 22000);
     gettingUp = true;
-    realism::update(user, 28300, 28300);
-    assert(falls == 1 && survivor.floor && survivor.injury.hits == 2);
-    realism::update(user, 28390, 28390);
-    assert(falls == 1);
-    std::puts("Opposite foot without HP loss, no blackout, missing nearby snapshot and late get-up passed.");
+    realism::update(user, 22000, 12500, 22000);
+    assert(!survivor.sleeping && survivor.recovered && damageable && hp == 52);
+    assert(falls == 2 && survivor.floor && survivor.injury.hits == 2 && !survivor.sleeping);
+    realism::update(user, 22090, 12504, 22090);
+    assert(falls == 2);
+    std::puts("Opposite foot without HP loss, same blackout, missing nearby snapshot and late get-up passed.");
     realism::onKey(VK_F6, 0, 0, FALSE, FALSE, FALSE, FALSE);
     assert(realism::injuryPanel);
-    realism::drawInjuries({}, 28390, 28390);
+    realism::drawInjuries({}, 22090, 22090);
     assert(sawPhysics && !sawPlayback);
     survivor.motion.dict = realism::ground::backward[0].dict;
     realism::drawInjuries(victim, 28400, 28400);
@@ -227,11 +240,11 @@ int wmain(int argc, wchar_t** argv) {
     hp = 0;
     bone = 0;
     gettingUp = false;
-    realism::update(user, 30200, 30200);
+    realism::update(user, 30200, 30200, 30200);
     assert(survivor.corpse);
     hp = 40;
     gettingUp = true;
-    realism::update(user, 30800, 30800);
-    assert(!survivor.corpse && survivor.injury.grounded(s) && falls == 2);
+    realism::update(user, 30800, 30800, 30800);
+    assert(!survivor.corpse && survivor.injury.grounded(s) && falls == 3);
     std::puts("First-frame targeting, stale hits and restored two-foot state passed.");
 }

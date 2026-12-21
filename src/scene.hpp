@@ -13,7 +13,6 @@ inline std::mt19937& randomEngine() {
     return engine;
 }
 inline int roll() { return std::uniform_int_distribution<int>(0, 99)(randomEngine()); }
-inline int blackoutLength() { return std::uniform_int_distribution<int>(10, 20)(randomEngine()); }
 
 inline bool exists(Ped p) { return p.valid() && ENTITY::DOES_ENTITY_EXIST(p); }
 inline bool living(Ped p) { return exists(p) && !ENTITY::IS_ENTITY_DEAD(p); }
@@ -110,8 +109,8 @@ struct Actor {
     bool reportsSound = false;
     Time nextGasp = 0, nextFloor = 0, priorityUntil = 0;
     uint64_t removed = 0;
-    int postKnockoutHealth = 0;
-    bool floor = false, guarded = false, knocked = false, closePose = false;
+    bool sleeping = false, sleepPhysics = false;
+    bool floor = false, knocked = false, closePose = false;
     bool subtitle = false;
     bool corpse = false, limited = false, poseVerified = false;
     int neckIndex = -2, chestIndex = -2, leftIndex = -2, rightIndex = -2;
@@ -141,22 +140,30 @@ struct Actor {
         if (limited) PED::SET_PED_MAX_MOVE_BLEND_RATIO(p, 3.f);
         limited = false;
     }
-    void unguard(Ped p) {
-        endReaction(p);
-        if (guarded) ENTITY::SET_ENTITY_CAN_BE_DAMAGED(p, TRUE);
-        guarded = false;
-    }
     void leaveFloor(Ped p) {
         if (!floor) return;
-        vh::invoke<void>(0xD4284D0DB6C62766ull, p, 0);
-        if (nativeExists(0x3AF3ADE13DC2D490ull)) vh::invoke<void>(0x3AF3ADE13DC2D490ull, p, TRUE);
+        if (limited) unlimit(p);
+        if (nativeExists(0xA61F8F084BE6748Aull)) PED::_0xA61F8F084BE6748A(p);
+        else PED::SET_PED_MOVE_RATE_OVERRIDE(p, 1.f);
         floor = false;
         nextFloor = 0;
     }
+    void endSleep(Ped p) {
+        if (!sleeping) return;
+        // A physics timer runs in world time. In slow motion it can
+        // still be active long after the real-time deadline.
+        TASK::CLEAR_PED_TASKS(p, TRUE, FALSE);
+        if (sleepPhysics && PED::IS_PED_RAGDOLL(p) && nativeExists(0xA95AB1D54ED7C88Full)) {
+            PED::SET_PED_CAN_RAGDOLL(p, FALSE);
+            PED::SET_PED_CAN_RAGDOLL(p, TRUE);
+        }
+        sleeping = sleepPhysics = false;
+    }
     void release(Ped p) {
         if (!exists(p)) return;
-        unguard(p);
+        endReaction(p);
         if (ENTITY::IS_ENTITY_DEAD(p)) return;
+        endSleep(p);
         unlimit(p);
         leaveFloor(p);
         if (blockedWeapons || disarmed) PED::SET_PED_CONFIG_FLAG(p, 197, FALSE);

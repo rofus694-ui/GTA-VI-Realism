@@ -22,7 +22,7 @@ static_assert(backward[0].dict == 0x729F4FE4u && backward[0].clip == 0x4AA8D50Fu
               standing[0].dict == 0x4EC080ABu && lying[0].dict == 0x6C5809B0u);
 constexpr uint64_t play = 0xB818030E885E113Aull;
 constexpr uint64_t fall = 0x54B629567F80CD9Aull;
-constexpr uint64_t minimum = 0xD4284D0DB6C62766ull;
+
 
 struct alignas(16) Animation {
     uint64_t reserved = 0;
@@ -67,11 +67,14 @@ inline Stream stream(Hash hash, Time now) {
             !STREAMING::DOES_ANIM_DICT_EXIST(id)) return Stream::Missing;
         STREAMING::REQUEST_ANIM_DICT(id);
         r.state = Stream::Loading;
-        r.until = now + 1800;
+        r.until = now + 5000;
     }
-    if (r.state == Stream::Loading) {
+    if (r.state == Stream::Loading || (r.state == Stream::Missing && r.until && now >= r.until)) {
         if (STREAMING::HAS_ANIM_DICT_LOADED(id)) r.state = Stream::Ready;
-        else if (now >= r.until) r.state = Stream::Missing;
+        else if (now >= r.until) {
+            r.state = Stream::Missing;
+            r.until = now + 2500;
+        }
     }
     return r.state;
 }
@@ -108,9 +111,15 @@ inline bool animate(Ped p, Actor& a, Time now, Reaction kind, const Pair (&choic
     if (m.dict) {
         if (now < m.check) return true;
         const bool visibleClip = ENTITY::IS_ENTITY_PLAYING_ANIM(p, static_cast<int>(m.dict),
-                                                            static_cast<int>(m.clip), 3) != FALSE;
+                                                            static_cast<int>(m.clip), 1) != FALSE;
         const bool rising = legs && now >= m.started + 540 &&
                             (TASK::IS_PED_GETTING_UP(p) || posture(p, a) == 1);
+        // The streaming request can finish well before playback starts.
+        // Keep polling the primary task instead of replacing it at 320 ms.
+        if (!m.confirmed && !visibleClip && !rising && now - m.started < 2000) {
+            m.check = now + 100;
+            return true;
+        }
         if (visibleClip && !rising) {
             if (!m.reported) logLine(legs ? "GTA VI Realism: backward crawl playback confirmed." :
                                              "GTA VI Realism: neck animation playback confirmed.");
@@ -146,11 +155,12 @@ inline bool animate(Ped p, Actor& a, Time now, Reaction kind, const Pair (&choic
             if (now + 180 >= a.injury.bleedUntil) return false;
             anim.duration = static_cast<int>(a.injury.bleedUntil - now);
         }
+        if (legs) a.leaveFloor(p);
         if (legs && a.slowed) {
             PED::_FAKE_SET_PED_LOCO_INJURED(p, FALSE, 0.f);
             a.slowed = false;
         }
-        if (legs && (PED::IS_PED_FLEEING(p) || TASK::IS_PED_GETTING_UP(p)))
+        if (legs && (PED::IS_PED_FLEEING(p) || TASK::IS_PED_GETTING_UP(p) || TASK::IS_PED_WALKING(p)))
             TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
         if (a.limited) {
             a.unlimit(p);
@@ -160,76 +170,72 @@ inline bool animate(Ped p, Actor& a, Time now, Reaction kind, const Pair (&choic
         m.dict = anim.dict;
         m.clip = anim.clip;
         m.started = now;
-        m.check = now + 320;
+        m.check = now + 150;
         return true;
     }
-    if (!m.retry) logLine(legs ? "GTA VI Realism: backward crawl unavailable or interrupted. Ground physics." :
-                               "GTA VI Realism: neck clips unavailable or interrupted. Using hand targets.");
+    if (!m.retry) {
+        if (legs) logLine(m.started ? "GTA VI Realism: crawl loaded but playback failed. Ground physics." :
+                                     "GTA VI Realism: crawl dictionaries missing or not loaded. Ground physics.");
+        else logLine("GTA VI Realism: neck clips unavailable or interrupted. Using hand targets.");
+    }
     m.choice = 0;
     m.retry = now + (legs ? 2200 : 650);
     return false;
 }
 
-inline void stayDown(Ped p, Actor& a, Time now, bool unconscious) {
-    if (now < a.nextFall) return;
-    if (!a.standingFallback) {
-        logLine("GTA VI Realism: detected a get-up attempt after both legs were injured.");
-        a.standingFallback = true;
+// Timed physics never changes health, minimum injury level, death
+// permissions or the game's bleed-out duration. Stop at our own deadline.
+inline bool relax(Ped p, int ms) {
+    if (!nativeExists(fall)) return false;
+    Relax request;
+    request.minMs = request.maxMs = std::clamp(ms, 1, 10000);
+    return vh::invoke<BOOL>(fall, p, reinterpret_cast<Any>(&request)) != FALSE;
+}
+
+inline void preload(Time now) {
+    for (const auto& pair : backward) stream(pair.dict, now);
+}
+
+inline void hold(Ped p, Actor& a) {
+    a.limit(p, 0.f);
+    if (!a.floor) {
+        PED::SET_PED_MOVE_RATE_OVERRIDE(p, 0.f);
+        a.floor = true;
     }
-    if (nativeExists(fall)) {
-        if (nativeExists(0xA95AB1D54ED7C88Full)) PED::SET_PED_CAN_RAGDOLL(p, TRUE);
-        alignas(16) Relax request;
-        if (unconscious) {
-            request.minMs = static_cast<int>(std::min<Time>(a.injury.wake - now, 4000));
-            request.maxMs = request.minMs + 300;
-        }
-        if (vh::invoke<BOOL>(fall, p, reinterpret_cast<Any>(&request))) {
-            a.nextFall = now + 650;
-            return;
-        }
-    }
-    // A rejected physics request must not let an old flee task resume.
-    TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
-    a.nextFall = now + 500;
-    a.nextFloor = 0;
 }
 }
 
+// Awake actors with two injured legs get first use of the primary task.
+// A failed clip can only trigger another fall if they actually get up.
 inline void grounded(Ped p, Actor& a, Time now, bool lasting) {
     if (!lasting && now < a.nextFloor) return;
-    const bool ragdoll = PED::IS_PED_RAGDOLL(p) != FALSE;
     if (!PED::IS_PED_ON_FOOT(p) && PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE)) {
         a.endReaction(p);
+        a.leaveFloor(p);
         a.unlimit(p);
         return;
     }
-    const bool out = a.injury.wake != 0;
+    const bool physics = PED::IS_PED_RAGDOLL(p) != FALSE;
     if (lasting) {
         a.protectReaction(p);
-        if (ragdoll || out) {
+        if (physics) {
             if (a.motion.dict) a.motion.stop(p);
-            ground::stream(ground::backward[0].dict, now);
+            ground::preload(now);
         } else if (ground::animate(p, a, now, Reaction::Backward, ground::backward)) {
             return;
         }
-        a.limit(p, 0.f);
     }
-    if (now >= a.nextFloor) {
-        a.nextFloor = now + 750;
-        if (!a.floor && !ragdoll && PED::IS_PED_FLEEING(p))
-            TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
-        if (nativeExists(ground::minimum)) {
-            if (!a.floor && nativeExists(0x3AF3ADE13DC2D490ull))
-                vh::invoke<void>(0x3AF3ADE13DC2D490ull, p, FALSE);
-            vh::invoke<void>(ground::minimum, p, 5);
-            if (lasting && nativeExists(0xF7BC525D02CEA2CFull))
-                vh::invoke<void>(0xF7BC525D02CEA2CFull, p, 3600.f);
-            a.floor = true;
-        }
-        PED::_FAKE_SET_PED_LOCO_INJURED(p, TRUE, 1.f);
-        a.slowed = true;
+    const bool first = !a.floor;
+    ground::hold(p, a);
+    a.nextFloor = now + 500;
+    if (physics || now < a.nextFall || ((!first || lasting) && !ground::upright(p, a))) return;
+    if (PED::IS_PED_FLEEING(p) || TASK::IS_PED_GETTING_UP(p))
+        TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
+    if (lasting && !a.standingFallback) {
+        logLine("GTA VI Realism: detected a get-up attempt after both legs were injured.");
+        a.standingFallback = true;
     }
-    if (!lasting || ragdoll || now < a.nextFall || !ground::upright(p, a)) return;
-    PED::SET_PED_MOVE_RATE_OVERRIDE(p, 0.f);
-    ground::stayDown(p, a, now, out);
+    const int ms = lasting ? 950 : static_cast<int>(a.injury.downUntil - now);
+    if (!ground::relax(p, ms)) TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
+    a.nextFall = now + 700;
 }

@@ -3,18 +3,29 @@ inline void pain(Ped p, const Settings& s) {
     if (s.pain && nativeExists(0xFC75A31343651E99ull)) AUDIO::PLAY_PAIN(p, 1, 1.f, FALSE, FALSE);
 }
 
-inline void knockedOut(Ped p, Actor& a, Time now) {
-    a.leaveFloor(p);
-    a.postKnockoutHealth = ENTITY::GET_ENTITY_HEALTH(p);
-    TASK::TASK_KNOCKED_OUT(p, 0, FALSE);
-    a.nextWakeCheck = now + 1300;
-    a.knocked = true;
-}
-
-inline void clearCollapse(Ped p, int hp) {
-    TASK::CLEAR_PED_TASKS(p, TRUE, FALSE);
-    if (nativeExists(0x773266317275327Cull)) PED::REVIVE_INJURED_PED(p);
-    if (ENTITY::GET_ENTITY_HEALTH(p) != hp) ENTITY::SET_ENTITY_HEALTH(p, hp, Ped{}, FALSE, FALSE);
+// Use a single deadline for the entire blackout. The game's knockout
+// task can set health to 10 and resume on its own schedule. A bounded
+// relax request leaves ordinary damage processing alone.
+inline void sleepUntilWake(Ped p, Actor& a, Time now, bool crawl) {
+    if (crawl) ground::preload(now);
+    if (!PED::IS_PED_ON_FOOT(p) && PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE)) return;
+    if (!a.sleeping) {
+        a.motion.stop(p);
+        a.protectReaction(p);
+        a.sleeping = true;
+        a.nextWakeCheck = 0;
+        if (!PED::IS_PED_RAGDOLL(p)) TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
+        ground::hold(p, a);
+    }
+    if (now < a.nextWakeCheck) return;
+    const bool begin = !a.nextWakeCheck;
+    a.nextWakeCheck = now + 300;
+    if (PED::IS_PED_RAGDOLL(p) || (!begin && !ground::upright(p, a))) return;
+    const auto remaining = static_cast<int>(a.injury.wake - now);
+    if (remaining > 100 && ground::relax(p, remaining)) {
+        a.sleepPhysics = true;
+        a.nextWakeCheck = now + 750;
+    }
 }
 
 inline Hash damageBone(Ped p) {
@@ -74,7 +85,9 @@ inline void wound(Ped player, Ped p, Actor& a, int hp, const Settings& s, Time n
         return;
     }
     if (down) {
-        if ((!head && !neck) || !nativeExists(0x74639FCA8E43717Cull)) return;
+        // Only the initial head/neck reaction may intercept a lethal
+        // hit. Never resurrect a downed or recovered NPC on follow-up damage.
+        if (a.recovered || injury.wake || (!head && !neck) || !nativeExists(0x74639FCA8E43717Cull)) return;
         PED::RESURRECT_PED(p);
         hp = std::max(1, a.health / 2);
         ENTITY::SET_ENTITY_HEALTH(p, hp, Ped{}, FALSE, FALSE);
@@ -91,15 +104,11 @@ inline void wound(Ped player, Ped p, Actor& a, int hp, const Settings& s, Time n
         a.unlimit(p);
         a.leaveFloor(p);
         injury.startNeck(now);
-        a.postKnockoutHealth = 0;
+        a.sleeping = a.sleepPhysics = false;
         a.nextGasp = a.nextHold = 0;
         // Don't disable physics, force an upright revival, or clear a
         // live fall. The neck task should blend into the current posture.
-        if (nativeExists(0x0D0FFA028A20618Cull) && nativeExists(0x46F179E0F2F92ADDull) &&
-            ENTITY::GET_ENTITY_CAN_BE_DAMAGED(p)) {
-            ENTITY::SET_ENTITY_CAN_BE_DAMAGED(p, FALSE);
-            a.guarded = true;
-        }
+        // Later hits remain lethal, even during the neck reaction.
         a.protectReaction(p);
         unarm(p);
         if (!falling && !a.neckLow && PED::IS_PED_ON_FOOT(p))
@@ -124,22 +133,23 @@ inline void wound(Ped player, Ped p, Actor& a, int hp, const Settings& s, Time n
         a.poseVariant = 0;
         a.poseVerified = false;
     }
-    injury.mark(hit, critical, now, blackoutLength(), hp, injury.hits >= 3 ? draw() : 99, chance, s.blackout);
+    injury.mark(hit, critical, now, hp, injury.hits >= 3 ? draw() : 99, chance, s.blackout);
     const bool both = injury.grounded(s);
     if (both && !bothBefore) {
         a.nextFloor = a.nextFall = 0;
+        ground::preload(now);
         logLine("GTA VI Realism: both leg sides recorded. Blocking standing recovery.");
     }
     if (reacting) return;
     if (injury.wake) {
         pain(p, s);
-        if (!both) knockedOut(p, a, now);
+        // The per-frame update enters sleep once, including head hits.
     } else if (injury.panicUntil) {
         unarm(p);
         // Keep an existing hit reaction. Standing cower and revive tasks
         // were snapping downed actors upright in the middle of a fall.
         if (!both && !a.floor && !PED::IS_PED_RAGDOLL(p) && PED::IS_PED_ON_FOOT(p)) {
-            if (ko) clearCollapse(p, hp);
+            if (ko) TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
             TASK::TASK_COWER(p, 5000, player, 0);
         }
         a.nextGasp = 0;
@@ -172,7 +182,7 @@ inline void updateInjury(Ped player, Ped p, Actor& a, Time now, const Settings& 
         const int current = ENTITY::GET_ENTITY_HEALTH(p);
         const int remaining = injury.remainingHealth(now, current);
         if (!remaining) {
-            a.unguard(p);
+            a.endReaction(p);
             a.leaveFloor(p);
             ENTITY::SET_ENTITY_HEALTH(p, 0, player, FALSE, FALSE);
             a.health = 0;
@@ -186,21 +196,17 @@ inline void updateInjury(Ped player, Ped p, Actor& a, Time now, const Settings& 
     const bool arms = injury.arms() && s.arms;
     const bool crawl = injury.grounded(s);
     const bool panicDone = injury.panicUntil && now >= injury.panicUntil;
-    if (injury.collapse(now)) {
-        if (!crawl) knockedOut(p, a, now);
-        else {
-            a.motion.stop(p);
-            a.nextFloor = 0;
-        }
-    } else if (panicDone && !crawl) {
+    if (!injury.collapse(now) && panicDone && !crawl) {
         a.leaveFloor(p);
         a.nextFlee = now;
     }
     if (injury.awaken(now)) {
-        if (!crawl) {
-            if (PED::IS_PED_RAGDOLL(p)) TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
-            else clearCollapse(p, ENTITY::GET_ENTITY_HEALTH(p));
-        }
+        // Release sleep before dispatching any recovery task. Never call
+        // REVIVE_INJURED_PED or restore HP on a surviving actor.
+        a.leaveFloor(p);
+        a.endSleep(p);
+        a.nextFall = a.nextWakeCheck = 0;
+        if (!crawl) a.endReaction(p);
         pain(p, s);
         a.recovered = true;
         a.poseStart = a.poseProbe = 0;
@@ -211,13 +217,7 @@ inline void updateInjury(Ped player, Ped p, Actor& a, Time now, const Settings& 
         a.nextFlee = a.nextFloor = 0;
     }
     if (injury.wake) {
-        if (crawl) grounded(p, a, now, true);
-        else if (now >= a.nextWakeCheck && injury.wake - now > 500) {
-            a.nextWakeCheck = now + 300;
-            if (!PED::IS_PED_RAGDOLL(p) && (TASK::IS_PED_GETTING_UP(p) ||
-                TASK::IS_PED_WALKING(p) || TASK::IS_PED_RUNNING(p)))
-                knockedOut(p, a, now);
-        }
+        sleepUntilWake(p, a, now, crawl);
         return;
     }
     if (arms && !injury.neck) restrictArms(player, p, a, now);

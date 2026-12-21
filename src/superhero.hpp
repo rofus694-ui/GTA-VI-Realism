@@ -7,6 +7,7 @@
 namespace realism::hero {
 constexpr float slow = 0.05f;
 constexpr float playerRate = 1.f / slow;
+constexpr float assisted = .2f;
 constexpr float fineStep = 1.f / 3000.f;
 
 // The Xbox 1.0.2.1 player natives take a local player index, not a Ped.
@@ -52,7 +53,7 @@ struct Timing {
 class Power {
     Timing clock{};
     Movement movement;
-    float savedStep = 0.f;
+    float savedStep = 0.f, world = slow;
     bool active = false;
     bool ownsPlayer = false;
     bool ownsWorld = false;
@@ -60,17 +61,17 @@ class Power {
     bool apply() {
         // Leave the game's time lock alone. Never accelerate the player
         // until the world really is running at the requested rate.
-        if (*clock.script != 1.f && *clock.script != slow) return false;
+        if (*clock.script != 1.f && *clock.script != world) return false;
         if (*clock.script == 1.f) {
-            MISC::SET_TIME_SCALE(slow);
-            ownsWorld = *clock.script == slow;
+            MISC::SET_TIME_SCALE(world);
+            ownsWorld = *clock.script == world;
         }
-        if (!ownsWorld || *clock.effective != slow) return false;
+        if (!ownsWorld || *clock.effective != world) return false;
         const float rate = localRate();
         if (rate == 1.f) {
-            localRate(playerRate);
-            ownsPlayer = localRate() == playerRate;
-        } else if (rate != playerRate) return false;
+            localRate(1.f / world);
+            ownsPlayer = localRate() == 1.f / world;
+        } else if (rate != 1.f / world) return false;
         return ownsPlayer;
     }
 
@@ -82,18 +83,35 @@ public:
     }
     bool enabled() const { return active; }
     void onFoot(Ped player, uint64_t sample) {
-        if (active && ownsWorld && ownsPlayer && *clock.effective == slow)
-            movement.update(player, sample, playerRate);
+        if (!active || !ownsWorld || !ownsPlayer || *clock.effective != world) return;
+        movement.update(player, sample, 1.f / world);
+        if (world == slow && movement.needsSupport()) {
+            // Release our two multipliers as a pair and verify the
+            // replacement before allowing any assisted movement.
+            if (*clock.script != slow || localRate() != playerRate) { stop(); return; }
+            MISC::SET_TIME_SCALE(assisted);
+            if (*clock.script != assisted) { stop(); return; }
+            world = assisted;
+            localRate(1.f / world);
+            if (*clock.effective != world || localRate() != 1.f / world) {
+                if (localRate() == playerRate) localRate(1.f);
+                stop();
+                showNotification("Superhero off. Player speed unavailable.");
+                return;
+            }
+            showNotification("Superhero  /  Movement assist  /  20% world speed");
+        }
     }
 
     void stop() {
         if (!active) return;
         active = false;
         movement.stop();
-        if (ownsPlayer && localRate() == playerRate) localRate(1.f);
-        if (ownsWorld && *clock.script == slow) MISC::SET_TIME_SCALE(1.f);
+        if (ownsPlayer && localRate() == 1.f / world) localRate(1.f);
+        if (ownsWorld && *clock.script == world) MISC::SET_TIME_SCALE(1.f);
         if (savedStep != 0.f) clock.replaceStep(fineStep, savedStep);
         savedStep = 0.f;
+        world = slow;
         ownsWorld = ownsPlayer = false;
     }
 

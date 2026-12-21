@@ -92,6 +92,8 @@ void drawInjuries(Ped focus, Time now, Time sample) {
             mode = "Unconscious";
             std::snprintf(info, sizeof info, "Legs  %s     Arms  %s     Wake in  %llu s", legs, arms,
                           static_cast<unsigned long long>((i.wake - now + 999) / 1000));
+        } else if (i.panicUntil && i.willCollapse) {
+            mode = "Injured   /   blackout pending";
         } else if (i.neck) {
             if (a.motion.confirmed) mode = a.neckLow ? "Neck   /   ground clip playing" : "Neck   /   standing clip playing";
             else if (a.motion.waiting || a.motion.dict) mode = "Neck   /   checking clip";
@@ -135,9 +137,20 @@ void observe(Ped p, Time now) {
     }
 }
 
-// Sampling follows the player, even at 5% world speed. Injuries, tasks
-// and police reports follow the game's clock.
-void update(Ped player, Time sample, Time now) {
+// Injury deadlines use active real time, so 5% world speed cannot turn
+// a ten-second blackout into a 200-second wait. Police use the game clock.
+struct RecoveryClock {
+    Time elapsed = 1, previous = 0;
+    Time advance(Time sample, bool advancing) {
+        // At high frame rates the scaled timer may tick less than once
+        // per frame. Count brief duplicate timestamps on the next tick.
+        if (!advancing && previous && sample - previous < 100) return elapsed;
+        if (advancing && previous && sample - previous < 2000) elapsed += sample - previous;
+        previous = sample;
+        return elapsed;
+    }
+};
+void update(Ped player, Time sample, Time gameTime, Time now) {
     auto& s = settings;
     if (toggleRequested) {
         toggleRequested = false;
@@ -186,12 +199,12 @@ void update(Ped player, Time sample, Time now) {
         }
         const bool recent = sample - a.lastSeen <= 650;
         if (a.lastAim && ((!aimed || p != target) || sample - a.lastAim > 300)) a.finishHoldUp(p);
-        if (a.isolatedUntil && now >= a.isolatedUntil) a.isolatedUntil = 0;
+        if (a.isolatedUntil && gameTime >= a.isolatedUntil) a.isolatedUntil = 0;
         const bool checkShot = freshShot && a.sampledFire != lastFire && i.hurt() && sample - a.lastSeen < 3000;
         if (!recent && !checkShot && !i.occupied() && !i.bleedUntil && !i.grounded(s)) continue;
         if (!s.injuries && !a.isolatedUntil) continue;
         if (!checkShot && p != focus && sample >= a.priorityUntil && sample < a.nextHealthCheck &&
-            !a.postKnockoutHealth && !i.due(now)) {
+            !i.due(now)) {
             if (a.closePose && (recent || i.neck)) pose(p, a, now);
             warning |= recent && a.subtitle;
             continue;
@@ -203,6 +216,7 @@ void update(Ped player, Time sample, Time now) {
         if (!recent && i.grounded(s) && !i.occupied() && !i.bleedUntil &&
             distance2(pos(player), pos(p)) > 80.f * 80.f) {
             if (a.motion.dict || a.ownsEventBlock) a.endReaction(p);
+            a.leaveFloor(p);
             a.unlimit(p);
             a.nextHealthCheck = sample + 1500;
             continue;
@@ -218,14 +232,6 @@ void update(Ped player, Time sample, Time now) {
         if (!s.injuries) continue;
 
         int hp = ENTITY::GET_ENTITY_HEALTH(p);
-        if (a.postKnockoutHealth) {
-            // The knockout task itself can change health to 10.
-            if (hp == 10 && a.postKnockoutHealth > 10) {
-                hp = a.postKnockoutHealth;
-                ENTITY::SET_ENTITY_HEALTH(p, hp, Ped{}, FALSE, FALSE);
-            }
-            a.postKnockoutHealth = 0;
-        }
         if (!i.neck && hp > 0 && hp == a.health) {
             // On a snap shot the first health sample may already include
             // the damage. Only accept this on the firing frame with both
@@ -268,7 +274,9 @@ void update(Ped player, Time sample, Time now) {
             warning |= recent && a.subtitle;
         } else {
             a.closePose = a.subtitle = false;
-            if (a.guarded || a.ownsEventBlock || a.motion.dict) a.unguard(p);
+            if (a.ownsEventBlock || a.motion.dict) a.endReaction(p);
+            if (a.floor) a.leaveFloor(p);
+            a.sleeping = a.sleepPhysics = false;
             if (s.shotgun && (hp <= 0 || i.hurt()) && ENTITY::IS_ENTITY_DEAD(p)) recordDeath(p, a, sample);
         }
     }
@@ -279,8 +287,8 @@ void update(Ped player, Time sample, Time now) {
             confront(player, target, civilian, actors, sample, s);
     }
     if (s.lawEnabled())
-        law.update(player, target, actors, sample, now, s, nativeShot);
-    if (s.interviews) law.interview.draw(now);
+        law.update(player, target, actors, sample, gameTime, s, nativeShot);
+    if (s.interviews) law.interview.draw(gameTime);
     if (s.injuries && injuryPanel) drawInjuries(focus, now, sample);
     if (warning && !law.interview.asking())
         drawText("I... I'm going to pass out...", .5f, .875f, .023f, 0xFFFFFFFF, 1);
@@ -300,7 +308,7 @@ void update(Ped player, Time sample, Time now) {
 
 void run() {
     if (!settings.enabled()) {
-        logLine("GTA VI Realism 0.8: all features off. Script stopped before gameplay checks.");
+        logLine("GTA VI Realism 0.9: all features off. Script stopped before gameplay checks.");
         return;
     }
     if (getGameVersion() != 1794606036 || !nativeExists(0x8173B594DC070A03ull) ||
@@ -320,9 +328,10 @@ void run() {
         power.connect(timing, motion);
     }
     if (settings.superhero || settings.interviews || settings.injuries) keyboardHandlerRegister(onKey);
-    showNotification("GTA VI Realism 0.8  /  Made By Rofus");
+    showNotification("GTA VI Realism 0.9  /  Made By Rofus");
     uint32_t previous = 0;
     Time now = 1;
+    RecoveryClock timer;
     for (;;) {
         if (settings.injuries) blockGameKey(settings.statusKey());
         if (settings.superhero) blockGameKey(settings.heroKey);
@@ -331,7 +340,8 @@ void run() {
             continue;
         }
         const auto game = static_cast<uint32_t>(MISC::GET_GAME_TIMER());
-        if (previous && game - previous < 60000u) now += game - previous;
+        const bool advancing = previous && game != previous && game - previous < 60000u;
+        if (advancing) now += game - previous;
         previous = game;
         const auto player = PLAYER::PLAYER_PED_ID();
         const bool ready = !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && !STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS()
@@ -342,14 +352,17 @@ void run() {
         }
         const Time sample = GetTickCount64();
         if (ready && CAM::IS_SCREEN_FADED_IN() && CAM::IS_GAMEPLAY_CAM_RENDERING() && story.freeRoam(sample))
-            update(player, sample, now);
+            update(player, sample, now, timer.advance(sample, advancing));
         else {
+            timer.previous = 0;
             law.reset(actors);
             // Don't leave temporary damage protection on during scripted scenes.
             for (auto& [p, a] : actors) {
-                if ((a.guarded || a.ownsEventBlock || a.motion.dict || a.limited) && exists(p)) {
-                    a.unguard(p);
+                if ((a.ownsEventBlock || a.motion.dict || a.limited) && exists(p)) {
+                    a.endReaction(p);
+                    a.leaveFloor(p);
                     a.unlimit(p);
+                    a.endSleep(p);
                 }
                 if (a.lastAim) a.finishHoldUp(p);
             }

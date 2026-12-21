@@ -143,7 +143,7 @@ constexpr bool allowedKey(int key) {
 struct Injury {
     bool left = false, right = false, leftArm = false, rightArm = false;
     bool leftElbow = false, rightElbow = false;
-    int sleepSeconds = 15;
+    static constexpr Time sleepMs = 10000;
     bool neck = false, firstCriticalSeen = false, willCollapse = false;
     unsigned hits = 0;
     Time panicUntil = 0, downUntil = 0, wake = 0, bleedUntil = 0;
@@ -191,7 +191,7 @@ struct Injury {
         if (legs() == 1) return 0.6f;
         return std::min(1.f, 0.19f + 0.16f * hits);
     }
-    void mark(Hit hit, bool critical, Time now, int seconds, int hp, int chance,
+    void mark(Hit hit, bool critical, Time now, int hp, int chance,
               int blackoutRoll, int firstChance) {
         if (neck) return;
         left |= hit == Hit::LeftLeg;
@@ -203,14 +203,20 @@ struct Injury {
             bleedUntil = now + 12000;
             bleedStartHealth = std::max(1, hp);
         }
-        if (wake || panicUntil) return; // A second impact still records its side.
-        sleepSeconds = std::clamp(seconds, 10, 20);
+        // A second impact still records its side, but cannot extend sleep.
+        if (wake) return;
+        const bool limbCollapse = hit == Hit::LeftLeg || hit == Hit::RightLeg ||
+            ((hit == Hit::LeftArm || hit == Hit::RightArm) && leftArm && rightArm);
+        if (panicUntil) {
+            willCollapse |= limbCollapse;
+            return;
+        }
         if (hit == Hit::Head) {
             downUntil = 0;
-            wake = now + 1000ull * sleepSeconds;
-        } else if (critical) {
+            wake = now + sleepMs;
+        } else if (critical || limbCollapse) {
             downUntil = 0;
-            willCollapse = firstCriticalSeen || blackoutRoll < firstChance;
+            willCollapse = limbCollapse || firstCriticalSeen || blackoutRoll < firstChance;
             firstCriticalSeen = true;
             panicUntil = now + 5000;
         } else {
@@ -219,7 +225,7 @@ struct Injury {
     }
     bool collapse(Time now) {
         if (!panicUntil || now < panicUntil) return false;
-        if (willCollapse) wake = panicUntil + 1000ull * sleepSeconds;
+        if (willCollapse) wake = now + sleepMs;
         panicUntil = 0;
         willCollapse = false;
         return wake != 0;

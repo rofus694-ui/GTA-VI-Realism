@@ -10,9 +10,11 @@ constexpr float original = 1.f / 30.f;
 float script = 1.f, effective = 1.f, step = original, rate = 1.f;
 bool lockWorld = false, rejectPlayer = false;
 int calls = 0, writes = 0;
-uint64_t command, args[4], result;
+uint64_t command, args[20], result;
 uint64_t coords[2]{};
-Vector3 location{};
+Vector3 location{}, velocity{};
+int pushes = 0;
+float assistValue = 0.f;
 constexpr Ped user{10,11};
 bool onFoot = true;
 MoveSlot testSlot{1.f,0};
@@ -53,7 +55,7 @@ void verifyImage(const wchar_t* path) {
 }
 
 void nativeInit(uint64_t id) { command = id; count = 0; }
-void nativePush64(uint64_t value) { assert(count < 4); args[count++] = value; }
+void nativePush64(uint64_t value) { assert(count < 20); args[count++] = value; }
 void showNotification(const char*) {}
 void logLine(const char*) {}
 uint64_t* nativeCall() {
@@ -72,6 +74,16 @@ uint64_t* nativeCall() {
         case 0x0A8CF4A1EE838F2Eull:
         case 0xED6A4B3D621CD89Cull:
         case 0x0D0FF113D58B1E2Aull: break;
+        case 0x95BE623A0D24F67Eull:
+            assert(args[0] == user.a && args[1] == user.b);
+            std::memcpy(coords, &velocity, sizeof velocity);
+            return coords;
+        case 0xCCC0F63B0EA170A2ull:
+            assert(args[0] == user.a && args[1] == user.b && args[2] == 1 && argument(4) == 0.f);
+            assistValue = argument(3);
+            assert(assistValue >= 0.f && assistValue <= 1.6f * 5.f);
+            ++pushes;
+            break;
         case 0x6C660BB25792A0F9ull:
             std::memcpy(coords, &location, sizeof location);
             return coords;
@@ -95,7 +107,7 @@ uint64_t* nativeCall() {
             break;
         case 0xB916583434FD0762ull:
             assert(count == 2 && args[0] == 0);
-            assert(argument(1) == 1.f || effective == slow);
+            assert(argument(1) == 1.f || effective * argument(1) == 1.f);
             ++writes;
             if (!rejectPlayer) rate = argument(1);
             break;
@@ -218,5 +230,34 @@ int wmain(int argc, wchar_t** argv) {
     walk(1600);
     movement.stop();
     assert(testSlot.enabled && testSlot.rate == 1.1f);
-    std::puts("Local movement correction, vehicle handoff, F2 cleanup and existing overrides passed.");
+    testSlot = {1.f, 1};
+    walk(1900);
+    assert(testSlot.enabled && testSlot.rate > 1.f && !movement.needsSupport());
+    movement.stop();
+    assert(testSlot.enabled && testSlot.rate == 1.f);
+
+    // Reproduce a missing slot. Never leave the player at the 5% rate.
+    power.toggle();
+    location = {};
+    power.onFoot(user, 2000);
+    location.x = .008f;
+    power.onFoot(user, 2100);
+    assert(power.enabled() && effective == assisted && rate * effective == 1.f);
+    velocity.x = 1.6f;
+    power.onFoot(user, 2200);
+    for (int i = 1; i < 30; ++i) {
+        location.x += .1f * effective * (1.6f + .8f * assistValue);
+        power.onFoot(user, 2200 + 100ull*i);
+        power.update();
+    }
+    assert(pushes > 0 && std::abs(effective * (1.6f + .8f*assistValue) - 1.6f) < .05f);
+    const int moving = pushes;
+    velocity.x = 0.f;
+    power.onFoot(user, 5300);
+    onFoot = false;
+    power.onFoot(user, 5400);
+    assert(moving == pushes);
+    power.stop();
+    restored(power);
+    std::puts("Local movement, neutral and busy overrides, 20% assisted fallback, stopping and F2 cleanup passed.");
 }
