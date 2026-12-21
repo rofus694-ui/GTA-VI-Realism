@@ -11,6 +11,7 @@ using Time = uint64_t;
 struct Settings {
     bool witnesses = true;
     bool radio = true;
+    bool defense = true;
     bool cars = true;
     bool sounds = true;
     bool intervene = false;
@@ -30,9 +31,10 @@ struct Settings {
     int alone = 10;
     int group = 50;
     int fatality = 70;
+    int blackout = 35;
     int unconscious = 30;
 
-    bool lawEnabled() const { return witnesses || radio || cars || sounds || intervene || interviews; }
+    bool lawEnabled() const { return defense || witnesses || radio || cars || sounds || intervene || interviews; }
     bool usesActors() const { return lawEnabled() || intimidation || injuries; }
     bool enabled() const { return usesActors() || superhero; }
 };
@@ -134,7 +136,7 @@ constexpr bool allowedKey(int key) {
 
 struct Injury {
     bool left = false, right = false, leftArm = false, rightArm = false;
-    bool neck = false;
+    bool neck = false, firstCriticalSeen = false, willCollapse = false;
     unsigned hits = 0;
     Time panicUntil = 0, downUntil = 0, wake = 0, bleedUntil = 0;
     int bleedStartHealth = 0;
@@ -142,6 +144,8 @@ struct Injury {
     int legs() const { return int(left) + int(right); }
     bool hurt() const { return hits || neck; }
     bool occupied() const { return wake || panicUntil || downUntil || neck; }
+    bool grounded(const Settings& s) const { return s.movement && left && right; }
+    bool canFight(const Settings& s) const { return !grounded(s) && !occupied() && !(arms() && s.arms); }
     bool canCall(const Settings& s) const { return !occupied() && !(arms() && s.arms); }
     bool due(Time now) const {
         return (panicUntil && now >= panicUntil) || (downUntil && now >= downUntil) ||
@@ -168,7 +172,8 @@ struct Injury {
         if (legs() == 1) return 0.6f;
         return std::min(1.f, 0.19f + 0.16f * hits);
     }
-    void mark(Hit hit, bool critical, Time now, int seconds, int hp, int chance) {
+    void mark(Hit hit, bool critical, Time now, int seconds, int hp, int chance,
+              int blackoutRoll, int firstChance) {
         if (neck) return;
         left |= hit == Hit::LeftLeg;
         right |= hit == Hit::RightLeg;
@@ -185,6 +190,8 @@ struct Injury {
             wake = now + 1000ull * seconds;
         } else if (critical) {
             downUntil = 0;
+            willCollapse = firstCriticalSeen || blackoutRoll < firstChance;
+            firstCriticalSeen = true;
             panicUntil = now + 5000;
         } else {
             downUntil = now + 2500;
@@ -192,9 +199,10 @@ struct Injury {
     }
     bool collapse(Time now, int seconds) {
         if (!panicUntil || now < panicUntil) return false;
-        wake = panicUntil + 1000ull * seconds;
+        if (willCollapse) wake = panicUntil + 1000ull * seconds;
         panicUntil = 0;
-        return true;
+        willCollapse = false;
+        return wake != 0;
     }
     bool awaken(Time now) {
         if (!wake || now < wake) return false;

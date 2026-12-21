@@ -14,8 +14,13 @@ bool fleeing = false, armed = true, found = false, climbing = false;
 bool vulnerable = true, weaponsBlocked = false;
 int hp = 90, interior = 0, level = 0, blackouts = 0, turns = 0, poses = 0, revived = 0;
 uint32_t bone = 0;
+bool gettingUp = false, walking = false, ragdoll = false, clipAvailable = false;
+bool activeClip = false, armedOfficer = false, armedCivilian = false;
+int falls = 0, combat = 0, fire = 0, clipStarts = 0, clearsTasks = 0;
+int released = 0, holsters = 0;
 }
 
+void logLine(const char*) {}
 BOOL nativeExists(uint64_t) { return TRUE; }
 void nativeInit(uint64_t id) { current = id; next = 0; }
 void nativePush64(uint64_t value) { args[next++] = value; }
@@ -25,9 +30,37 @@ uint64_t* nativeCall() {
         case 0xD1F0E9882BD42914ull: result[0] = args[0] != 0; break;
         case 0x18AFB44582A4E077ull: result[0] = dead[args[0]]; break;
         case 0x6C660BB25792A0F9ull: break;
-        case 0xF5C1568E3496F097ull: result[0] = args[0] == player.a && armed; break;
+        case 0xF5C1568E3496F097ull: result[0] = args[0] == player.a ? armed :
+            (args[0] == civilian.a ? armedCivilian : armedOfficer); break;
         case 0xC7E07B7D44331FF4ull: result[0] = fleeing; break;
-        case 0xE9500D321E10C3EDull: fleeing = false; break;
+        case 0xE9500D321E10C3EDull: fleeing = false; ++clearsTasks; break;
+        case 0xA7E3A4AAB81B1688ull: result[0] = ragdoll; break;
+        case 0x0D0FF113D58B1E2Aull: result[0] = gettingUp; break;
+        case 0xD464F8E521B3E7B4ull: result[0] = walking; break;
+        case 0xE890D75D3AD79003ull: case 0xD3F03E97A81BA832ull: break;
+        case 0x3893EDB145357016ull: result[0] = 0xFFFFFFFF; break;
+        case 0xF280EAF2AC80BB34ull: case 0xFF64BF35D8009017ull: result[0] = clipAvailable; break;
+        case 0xCDE06B4B579D5D52ull: break;
+        case 0xAC5CC2B9B89CEBAFull: ++released; break;
+        case 0x593B6EB7211B62A3ull: result[0] = activeClip; break;
+        case 0xB818030E885E113Aull: {
+            auto* animation = reinterpret_cast<const realism::ground::Animation*>(args[2]);
+            assert(animation->clip == realism::tag("onfront_fwd") && animation->duration == -1);
+            ++clipStarts;
+            break;
+        }
+        case 0x54B629567F80CD9Aull: {
+            auto* request = reinterpret_cast<const realism::ground::Relax*>(args[2]);
+            assert(request->kind == 0x4349E22Bu && request->minMs > 0);
+            ++falls;
+            result[0] = 1;
+            break;
+        }
+        case 0xF8453B7B0E991B7Bull: assert(args[2] == player.a); ++combat; break;
+        case 0xCE08AD99DBE913D0ull: assert(args[2] == player.a); ++fire; break;
+        case 0x32F80E5ECB9E97D7ull: break;
+        case 0x5C09919CEC2DCB5Dull: case 0x4B18598A0E9D1ECCull: break;
+        case 0xAB6883F352096D4Dull: ++holsters; break;
         case 0x865806EF0D154CE6ull: ++hands; break;
         case 0x716F71EAC14E0161ull: ++cowers; break;
         case 0x9202831602BAE8A5ull: ++flights; fleeing = true; break;
@@ -85,7 +118,7 @@ int main() {
     nearby[civilian] = {};
     tick(1, {}, false); // no patrol, so no combat queries for the crowd
     settings.intervene = false;
-    law.reset();
+    law.reset(nearby);
     seesPlayer[2] = true;
     tick(1, civilian, false);
     assert(disabled);
@@ -93,7 +126,7 @@ int main() {
     assert(disabled && !alerts);
     tick(5000, {}, false);
     assert(!disabled && !wanted);
-    law.reset();
+    law.reset(nearby);
     nearby[first].police = true;
     nearby[second].police = true;
     seesPlayer[3] = seesPlayer[4] = true;
@@ -106,7 +139,7 @@ int main() {
     tick(5400, {}, false);
     tick(10500, {}, false);
     assert(!wanted && !disabled && !alerts);
-    law.reset();
+    law.reset(nearby);
     dead[3] = dead[4] = false;
     tick(11000, first, true);
     dead[3] = true;
@@ -114,11 +147,11 @@ int main() {
     assert(!wanted && disabled);
     tick(16000, {}, false);
     assert(wanted == 3 && !disabled && alerts == 1);
-    law.reset();
+    law.reset(nearby);
     tick(18000, second, true);
     tick(23000, second, false);
     assert(wanted == 3 && !disabled && !clears);
-    law.reset();
+    law.reset(nearby);
     wanted = 0;
     seesPlayer[4] = false;
     rolls = 0;
@@ -134,7 +167,7 @@ int main() {
     assert(!wanted && !disabled);
     // At 5% speed a recent witness must still count, and five real
     // seconds must not expire an officer's five game-second radio call.
-    law.reset();
+    law.reset(nearby);
     seesPlayer[4] = true;
     nearby[second].lastSeen = 50000;
     law.update(player, second, nearby, 50000, 30000, settings, true, draw);
@@ -145,7 +178,7 @@ int main() {
     nearby[second].lastSeen = 150000;
     law.update(player, {}, nearby, 150000, 35000, settings, false);
     assert(!disabled && wanted == 3 && alerts == 2);
-    law.reset();
+    law.reset(nearby);
     wanted = 0;
     nearby.clear();
     nearby[civilian] = {};
@@ -163,10 +196,65 @@ int main() {
     tick(162000, {}, true);
     assert(rolls == 3);
 
+    law.reset(nearby);
+    wanted = 0;
+    nearby.clear();
+    nearby[civilian] = {};
+    auto& shopper = nearby.at(civilian);
+    for (int t = 10; t <= 9000; t += 50)
+        realism::confront(player, civilian, shopper, nearby, t, settings, draw);
+    assert(!hands && !flights && !cowers && !clearsTasks && !holsters && !weaponsBlocked);
+    shopper.finishHoldUp(civilian);
+    armedCivilian = true;
+    chance = 99;
+    realism::confront(player, civilian, shopper, nearby, 9050, settings, draw);
+    realism::confront(player, civilian, shopper, nearby, 9200, settings, draw);
+    assert(holsters == 1 && weaponsBlocked && !hands && !flights && !clearsTasks);
+    shopper.finishHoldUp(civilian);
+    assert(!weaponsBlocked);
+    armedCivilian = false;
+    nearby.clear();
+    auto& officer = nearby[first];
+    dead[3] = false;
+    officer.police = true;
+    armedOfficer = true;
+    seesPlayer[3] = true;
+    realism::confront(player, first, officer, nearby, 9450, settings, draw);
+    assert(!officer.yielded && !officer.disarmed && holsters == 1);
+    combat = fire = 0;
+    tick(9500, {}, false);
+    tick(9510, first, false);
+    assert(disabled && combat == 1 && fire == 1 && !wanted && !hands);
+    tick(9680, first, false);
+    assert(combat == 1 && fire == 1);
+    dead[3] = true;
+    tick(14900, {}, false);
+    assert(!wanted && !disabled && combat == 1);
+    law.reset(nearby);
+    dead[3] = false;
+    officer = {};
+    officer.police = true;
+    tick(15100, {}, true);
+    assert(combat == 2 && fire == 2 && disabled);
+    law.reset(nearby);
+    seesPlayer[3] = false;
+    tick(18500, first, false);
+    assert(combat == 2 && fire == 2);
+    law.reset(nearby);
+    seesPlayer[3] = true;
+    settings.defense = false;
+    tick(20000, first, false);
+    assert(combat == 2 && fire == 2);
+    settings.defense = true;
+    armedOfficer = false;
+    law.reset(nearby);
+    std::puts("Cash handover, switching targets, armed surrender, immediate officer defense and delayed backup passed.");
+
     realism::Actor a;
     settings.pain = false;
     settings.shotgun = false;
-    a.injury.mark(realism::Hit::LeftLeg, true, 1000, 30, 45, 99);
+    settings.blackout = 100;
+    a.injury.mark(realism::Hit::LeftLeg, true, 1000, 30, 45, 99, 0, 35);
     auto injury = [&](int time, bool aimed) {
         realism::updateInjury(player, civilian, a, time, settings, aimed);
     };
@@ -186,14 +274,39 @@ int main() {
     assert(hands == 2 && !fleeing && a.yielded);
     injury(36500, false);
     assert(flights == 2 && fleeing);
-    a.injury.mark(realism::Hit::RightLeg, true, 37000, 30, 33, 99);
+    a.injury.mark(realism::Hit::RightLeg, true, 37000, 30, 33, 99, 0, 35);
+    auto beforeWake = revived;
     injury(42000, false);
+    // Reproduce the unscripted get-up roughly 16 seconds after the hit.
+    gettingUp = true;
+    injury(53000, false);
+    assert(falls == 1 && a.injury.wake == 72000 && blackouts == 1);
+    injury(53130, false);
+    assert(falls == 1);
+    gettingUp = false;
+    walking = true;
     injury(72000, false);
+    assert(falls == 2 && beforeWake == revived);
+    walking = false;
     assert(flights == 2 && !a.yielded && level == 5 && !fleeing && a.floor);
     injury(72400, true);
     assert(!cowers && !fleeing && a.threatened && level == 5);
     injury(73200, false);
     assert(!fleeing && !a.yielded && flights == 2);
+    realism::ground::reset();
+    clipAvailable = true;
+    gettingUp = true;
+    injury(75000, false);
+    assert(clipStarts == 1 && a.crawlActive);
+    activeClip = true;
+    injury(75400, false);
+    assert(clipStarts == 1 && falls == 2);
+    activeClip = false;
+    injury(75800, false);
+    assert(clipStarts == 1 && falls == 3 && !a.crawlActive);
+    gettingUp = false;
+    realism::ground::reset();
+    assert(released == 1);
     a.release(civilian);
     assert(level == 0);
 
@@ -205,18 +318,19 @@ int main() {
         realism::wound(player, civilian, a, after, settings, time, 0x63701876);
         injury(time, false);
     };
+    beforeWake = revived;
     shotAt("skel_spine3", 100, 94, 74000);
     assert(a.floor && !a.injury.wake && !a.injury.panicUntil && level == 5);
     injury(76499, false);
     assert(!fleeing && a.floor);
     injury(76500, false);
-    assert(fleeing && !a.floor && level == 0 && revived);
+    assert(fleeing && !a.floor && level == 0 && revived == beforeWake);
     a = {};
     shotAt("skel_l_hand", 94, 50, 77000);
     assert(!a.injury.wake && a.injury.panicUntil == 82000 && weaponsBlocked);
     shotAt("skel_r_forearm", 50, 43, 78800);
     injury(82000, false);
-    assert(a.injury.wake == 112000 && blackouts == 3);
+    assert(a.injury.wake == 112000 && blackouts == 2);
     injury(112000, false);
     realism::pose(civilian, a);
     assert(poses == 2 && a.injury.leftArm && a.injury.rightArm);
@@ -239,9 +353,10 @@ int main() {
 
     realism::Interview interview;
     interior = 45;
-    dead[3] = false;
+    nearby.clear();
+    dead[3] = dead[4] = false;
     seesPlayer[3] = seesPlayer[4] = true;
-    nearby[first].police = true;
+    nearby[first].police = nearby[second].police = true;
     auto survey = [&](int time, bool hold, bool seen, int stars, int previous) {
         for (auto& [p, entry] : nearby) entry.lastSeen = time;
         interview.survey(player, nearby, {}, time, time, hold, seen, false, false, stars, previous);

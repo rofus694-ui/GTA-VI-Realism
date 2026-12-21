@@ -24,6 +24,7 @@ void readSettings(const wchar_t* path) {
     settings.witnesses = get(L"Witnesses", 1) != 0;
     settings.interviews = get(L"Interviews", settings.witnesses ? 1 : 0) != 0;
     settings.radio = get(L"Radio", 1) != 0;
+    settings.defense = get(L"Defense", settings.radio || settings.witnesses ? 1 : 0) != 0;
     settings.cars = get(L"Cars", 1) != 0;
     settings.sounds = get(L"Sounds", 1) != 0;
     settings.intervene = get(L"Intervene", 0) != 0;
@@ -42,6 +43,7 @@ void readSettings(const wchar_t* path) {
     settings.distanceCm = get(L"DistanceCm", 100, 50, 500);
     settings.alone = get(L"Alone", 10, 0, 100);
     settings.group = get(L"Group", 50, 0, 100);
+    settings.blackout = get(L"Blackout", 35, 0, 100);
     settings.fatality = get(L"Fatality", 70, 0, 100);
     settings.unconscious = get(L"Unconscious", 30, 5, 120);
 }
@@ -57,9 +59,10 @@ void reset() {
     breath::stop();
     toggleRequested = false;
     lastFire = lastGun = 0;
-    law.reset();
+    law.reset(actors);
     for (auto& [p, a] : actors) a.release(p);
     actors.clear();
+    ground::reset();
     active = {};
     story = {};
     nextNearby = nextCleanup = 0;
@@ -113,20 +116,33 @@ void update(Ped player, Time sample, Time now) {
     for (auto& [p, a] : actors) {
         auto& i = a.injury;
         const bool recent = sample - a.lastSeen <= 650;
-        if (!recent && !i.occupied() && !i.bleedUntil) continue;
-        if (a.yielded && !a.threatened && sample - a.lastAim > 3500) a.yielded = false;
-        if (!s.injuries && !a.isolated) continue;
+        if (a.lastAim && ((!aimed || p != target) || sample - a.lastAim > 300)) a.finishHoldUp(p);
+        if (a.isolatedUntil && now >= a.isolatedUntil) a.isolatedUntil = 0;
+        if (!recent && !i.occupied() && !i.bleedUntil && !i.grounded(s)) continue;
+        if (!s.injuries && !a.isolatedUntil) continue;
         if (p != target && sample >= a.priorityUntil && sample < a.nextHealthCheck &&
             !a.postKnockoutHealth && !i.due(now)) {
             if (recent && a.closePose) pose(p, a);
             warning |= recent && a.subtitle;
             continue;
         }
-        a.nextHealthCheck = sample + 130;
+        a.nextHealthCheck = sample + (i.grounded(s) && recent ? 75 : 130);
         if (!exists(p)) continue;
-        if ((a.isolated || (i.arms() && s.arms)) && !i.occupied() && !a.floor && living(p) &&
-            PED::IS_PED_RUNNING_MOBILE_PHONE_TASK(p, FALSE) && PED::IS_PED_ON_FOOT(p))
+        // The nearby-ped list can omit an incapacitated character.
+        // Keep watching their recovery while the player is still close.
+        if (!recent && i.grounded(s) && !i.occupied() && !i.bleedUntil &&
+            distance2(pos(player), pos(p)) > 80.f * 80.f) {
+            a.nextHealthCheck = sample + 1500;
+            continue;
+        }
+        // Never interrupt the targeted NPC's handover, a police response
+        // or a ground reaction just because there was an earlier robbery.
+        if (p != target && !a.lastAim && !a.threatened && !a.police && now >= a.nextPhoneCheck &&
+            (a.isolatedUntil || (i.arms() && s.arms)) && !i.occupied() && !i.grounded(s) && living(p) &&
+            PED::IS_PED_RUNNING_MOBILE_PHONE_TASK(p, FALSE) && PED::IS_PED_ON_FOOT(p)) {
             TASK::TASK_FLEE_PED(p, player, 0, 0);
+            a.nextPhoneCheck = now + 2500;
+        }
         if (!s.injuries) continue;
 
         int hp = ENTITY::GET_ENTITY_HEALTH(p);
@@ -137,6 +153,23 @@ void update(Ped player, Time sample, Time now) {
                 ENTITY::SET_ENTITY_HEALTH(p, hp, Ped{}, FALSE, FALSE);
             }
             a.postKnockoutHealth = 0;
+        }
+        // An already injured NPC can register another limb hit with no
+        // health delta. Accept only the opposite side on a new attributed shot.
+        if (!i.neck && hp > 0 && hp == a.health && s.movement && i.legs() == 1 &&
+            lastFire && sample - lastFire <= 250 && a.sampledFire != lastFire &&
+            (p == target || sample < a.priorityUntil) &&
+            ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(p, player, FALSE, FALSE)) {
+            const Hash part = damageBone(p);
+            if (part && part != a.lastBone) {
+                const auto hit = resolveHit(p, part);
+                if ((i.left && hit == Hit::RightLeg) || (i.right && hit == Hit::LeftLeg)) {
+                    a.sampledFire = lastFire;
+                    wound(player, p, a, hp, s, now, lastGun, part);
+                    hp = ENTITY::GET_ENTITY_HEALTH(p);
+                    a.health = hp;
+                }
+            }
         }
         if (!i.neck && hp < a.health && a.health > 0) {
             const bool fatal = hp <= 0 || ENTITY::IS_ENTITY_DEAD(p);
@@ -152,6 +185,7 @@ void update(Ped player, Time sample, Time now) {
                 }
                 if (!weapon && playerHit && sample < a.priorityUntil && WEAPON::IS_PED_ARMED(player, 6))
                     weapon = equippedWeapon(player);
+                if (weapon) a.sampledFire = lastFire;
                 wound(player, p, a, hp, s, now, weapon);
                 hp = ENTITY::GET_ENTITY_HEALTH(p);
             }
@@ -168,8 +202,9 @@ void update(Ped player, Time sample, Time now) {
     }
     if (aimed && !actors.at(target).recovered && actors.at(target).health > 0) {
         const float meters = s.distanceCm / 100.f;
-        if (distance2(pos(player), pos(target)) <= meters * meters)
-            confront(player, target, actors.at(target), actors, sample, now, s);
+        auto& focus = actors.at(target);
+        if (!focus.police && !nativeShot && distance2(pos(player), pos(target)) <= meters * meters)
+            confront(player, target, focus, actors, sample, s);
     }
     if (s.lawEnabled())
         law.update(player, target, actors, sample, now, s, nativeShot);
@@ -183,7 +218,7 @@ void update(Ped player, Time sample, Time now) {
             if (sample - a.lastSeen <= 650 && a.health > 0) return false;
             if (!exists(entry.first)) return true;
             if (ENTITY::IS_ENTITY_DEAD(entry.first)) return a.health <= 0 || sample - a.lastSeen > 650;
-            return !a.recovered && !a.injury.hurt() && !a.yielded && !a.isolated && sample - a.lastSeen > 15000;
+            return !a.recovered && !a.injury.hurt() && !a.yielded && !a.isolatedUntil && sample - a.lastSeen > 15000;
         });
         nextCleanup = sample + 1500;
     }
@@ -191,7 +226,7 @@ void update(Ped player, Time sample, Time now) {
 
 void run() {
     if (!settings.enabled()) {
-        logLine("GTA VI Realism 0.5: all features off. Script stopped before gameplay checks.");
+        logLine("GTA VI Realism 0.6: all features off. Script stopped before gameplay checks.");
         return;
     }
     if (getGameVersion() != 1794606036 || !nativeExists(0x8173B594DC070A03ull) ||
@@ -211,7 +246,7 @@ void run() {
         power.connect(timing, motion);
     }
     if (settings.superhero || settings.interviews) keyboardHandlerRegister(onKey);
-    showNotification("GTA VI Realism 0.5  /  Made By Rofus");
+    showNotification("GTA VI Realism 0.6  /  Made By Rofus");
     uint32_t previous = 0;
     Time now = 1;
     for (;;) {
@@ -234,10 +269,11 @@ void run() {
         if (ready && CAM::IS_SCREEN_FADED_IN() && CAM::IS_GAMEPLAY_CAM_RENDERING() && story.freeRoam(sample))
             update(player, sample, now);
         else {
-            law.reset();
+            law.reset(actors);
             // Don't leave temporary damage protection on during scripted scenes.
             for (auto& [p, a] : actors) {
                 if (a.guarded && exists(p)) a.unguard(p);
+                if (a.lastAim) a.finishHoldUp(p);
             }
             if (power.enabled()) power.stop();
             toggleRequested = false;

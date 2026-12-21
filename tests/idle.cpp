@@ -19,6 +19,9 @@ namespace {
 uint64_t current = 0, args[20]{};
 int arg = 0, hp = 90;
 bool damageable = true, targeting = true;
+bool firing = false, gettingUp = false;
+int falls = 0;
+uint32_t bone = realism::tag("skel_neck0");
 constexpr Ped user{101,101}, victim{202,202};
 }
 void nativeInit(uint64_t id) { ++natives; current = id; arg = 0; }
@@ -35,9 +38,14 @@ uint64_t* nativeCall() {
         case 0x4D2D23A6E9001BD5ull: empty[0] = 0x63701876; break;
         case 0xA30CCB4C6C838EE9ull: empty[0] = 1; break;
         case 0x42615B6328A69F09ull:
-            *reinterpret_cast<uint64_t*>(args[2]) = realism::tag("skel_neck0");
+            *reinterpret_cast<uint64_t*>(args[2]) = bone;
             empty[0] = 1;
             break;
+        case 0x32F80E5ECB9E97D7ull: empty[0] = firing; break;
+        case 0xEEBC537984918413ull: empty[0] = 1; break;
+        case 0x4C80A64DFE011982ull: empty[0] = 1; break;
+        case 0x0D0FF113D58B1E2Aull: empty[0] = gettingUp; break;
+        case 0x54B629567F80CD9Aull: ++falls; empty[0] = 1; break;
         case 0x742054EA53D89812ull: hp = static_cast<int>(args[2]); break;
         case 0x0D0FFA028A20618Cull: empty[0] = damageable; break;
         case 0x46F179E0F2F92ADDull: damageable = args[2] != 0; break;
@@ -64,6 +72,8 @@ void showNotification(const char*) { assert(hotkeyOnly); }
 void logLine(const char* line) {
     // The hotkey-only mock intentionally supplies no mapped game image.
     if (hotkeyOnly && std::strstr(line, "unsupported player movement layout")) return;
+    if (hotkeyOnly && (std::strstr(line,"both leg sides") || std::strstr(line,"crawl dictionary") ||
+                        std::strstr(line,"get-up attempt"))) return;
     assert(std::strstr(line, "all features off"));
     ++stops;
 }
@@ -85,7 +95,7 @@ int wmain(int argc, wchar_t** argv) {
         realism::readSettings(argv[1]);
     } else {
         // Child settings can remain checked under a disabled parent.
-        s.interviews = s.witnesses = s.sounds = s.radio = s.cars = s.intervene = false;
+        s.defense = s.interviews = s.witnesses = s.sounds = s.radio = s.cars = s.intervene = false;
         s.intimidation = s.injuries = s.superhero = false;
     }
     assert(!s.enabled());
@@ -149,4 +159,33 @@ int wmain(int argc, wchar_t** argv) {
     realism::update(user, 6033, 6033);
     assert(!hp && damageable);
     std::puts("Dropped aim target: fatal damage caught on the next frame and released at 5000 game ms.");
+
+    realism::actors.clear();
+    auto& survivor = realism::actors[victim];
+    survivor.health = 100;
+    survivor.lastSeen = 7000;
+    s.blackout = 0;
+    s.movement = true;
+    targeting = firing = true;
+    bone = realism::tag("skel_r_calf");
+    hp = 52;
+    realism::update(user, 7000, 7000);
+    assert(survivor.injury.right && !survivor.injury.willCollapse);
+    firing = false;
+    realism::update(user, 12000, 12000);
+    assert(!survivor.injury.wake && !survivor.injury.panicUntil && survivor.injury.legs() == 1);
+    // Another actual shot registered on the other foot, with no HP change.
+    bone = realism::tag("skel_l_foot");
+    firing = true;
+    realism::update(user, 12300, 12300);
+    assert(survivor.injury.grounded(s) && survivor.injury.hits == 2);
+    // No target or nearby list entries while the actor tries to get back up.
+    targeting = firing = false;
+    realism::update(user, 14800, 14800);
+    gettingUp = true;
+    realism::update(user, 28300, 28300);
+    assert(falls == 1 && survivor.floor && survivor.injury.hits == 2);
+    realism::update(user, 28390, 28390);
+    assert(falls == 1);
+    std::puts("Opposite foot without HP loss, no blackout, missing nearby snapshot and late get-up passed.");
 }

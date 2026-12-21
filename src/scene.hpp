@@ -77,7 +77,17 @@ struct Actor {
     Injury injury;
     Time lastSeen = 0, lastAim = 0, nextSurrender = 0, nextFlee = 0, nextHealthCheck = 0;
     bool yielded = false, blockedWeapons = false, slowed = false;
-    bool isolated = false;
+    Time isolatedUntil = 0, nextPhoneCheck = 0, defenseUntil = 0, nextCombat = 0, nextBurst = 0;
+    bool disarmed = false, standingFallback = false;
+    bool crawlTried = false, crawlActive = false;
+    Time checkCrawl = 0, nextFall = 0, sampledFire = 0;
+    Hash lastBone = 0;
+    int headIndex = -2, footIndex = -2;
+    void finishHoldUp(Ped p) {
+        if (disarmed && !blockedWeapons && living(p)) PED::SET_PED_CONFIG_FLAG(p, 197, FALSE);
+        disarmed = false;
+        if (!threatened) { lastAim = 0; yielded = false; }
+    }
     bool recovered = false, threatened = false;
     Time heardBurst = 0;
     bool reportsSound = false;
@@ -103,12 +113,12 @@ struct Actor {
         unguard(p);
         if (ENTITY::IS_ENTITY_DEAD(p)) return;
         leaveFloor(p);
-        if (blockedWeapons) PED::SET_PED_CONFIG_FLAG(p, 197, FALSE);
+        if (blockedWeapons || disarmed) PED::SET_PED_CONFIG_FLAG(p, 197, FALSE);
         if (slowed) {
             PED::SET_PED_MOVE_RATE_OVERRIDE(p, 1.f);
             PED::_FAKE_SET_PED_LOCO_INJURED(p, FALSE, 0.f);
         }
-        if (injury.occupied() || yielded) TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
+        if (injury.occupied() || threatened || crawlActive) TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
     }
 };
 using Actors = std::map<Ped,Actor,ByHandle>;
@@ -141,31 +151,36 @@ inline Hash equippedWeapon(Ped p) {
     return static_cast<Hash>(result[0]);
 }
 
+#include "ground.inc"
 #include "reactions.inc"
 
-inline void confront(Ped player, Ped p, Actor& a, const Actors& actors,
-                     Time sample, Time now, const Settings& s) {
-    if (a.recovered || a.injury.occupied() || (s.movement && a.injury.legs() == 2) || !PED::IS_PED_ON_FOOT(p)) return;
+// A scripted hands-up or flee task replaces the game's cash handover.
+// Only affect the decision to draw. The robbery script owns the interaction.
+inline void confront(Ped, Ped p, Actor& a, const Actors& actors,
+                     Time sample, const Settings& s, int (*draw)() = roll) {
+    if (a.police || a.recovered || a.injury.occupied() || a.injury.grounded(s) ||
+        !PED::IS_PED_ON_FOOT(p)) return;
     if (!a.lastAim || sample - a.lastAim > 3500) {
+        const bool armed = carryingGun(p);
         int members = 1;
-        const Entity group = PED::GET_PED_GROUP_INDEX(p);
-        if (group.valid()) {
-            for (const auto& [other, state] : actors) {
-                if (other != p && sample - state.lastSeen < 500 && living(other) &&
-                    PED::IS_PED_GROUP_MEMBER(other, group, FALSE) && ++members >= 4) break;
+        if (armed) {
+            const Entity group = PED::GET_PED_GROUP_INDEX(p);
+            if (group.valid()) {
+                for (const auto& [other, state] : actors) {
+                    if (other != p && sample - state.lastSeen < 500 && living(other) &&
+                        PED::IS_PED_GROUP_MEMBER(other, group, FALSE) && ++members >= 4) break;
+                }
             }
         }
-        // A resistance roll leaves the choice of drawing to the original AI.
-        const bool armed = carryingGun(p);
-        a.yielded = !resists(s, armed && a.injury.canCall(s), members, roll());
-        a.nextSurrender = 0;
+        a.yielded = armed && !resists(s, a.injury.canCall(s), members, draw());
     }
     a.lastAim = sample;
-    if (a.yielded && now >= a.nextSurrender) {
+    if (a.yielded && !a.disarmed && !a.blockedWeapons) {
         unarm(p);
-        if (a.injury.arms() && s.arms) TASK::TASK_COWER(p, 3000, player, 0);
-        else TASK::TASK_HANDS_UP(p, 3000, player, -1, 0);
-        a.nextSurrender = now + 2300;
+        if (!PED::GET_PED_CONFIG_FLAG(p, 197)) {
+            PED::SET_PED_CONFIG_FLAG(p, 197, TRUE);
+            a.disarmed = true;
+        }
     }
 }
 }

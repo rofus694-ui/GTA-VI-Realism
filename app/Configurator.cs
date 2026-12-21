@@ -83,7 +83,7 @@ internal sealed class Configurator
         field.Text = path;
         field.ToolTip = path;
         values.Clear();
-        status.Text = "Alpha 0.5   ·   Story Mode 1.0.2.1   ·   Close the game before applying changes.";
+        status.Text = "Alpha 0.6   ·   Story Mode 1.0.2.1   ·   Close the game before applying changes.";
         if (!Directory.Exists(folder)) status.Text = "Click Change folder to select your VODKA mods folder.";
         Run(delegate {
             if (File.Exists(At(Config))) {
@@ -205,6 +205,7 @@ internal sealed class Configurator
             Toggle("Interviews","Store robbery questions","Holster your weapon. Use the left or right arrow to direct a nearby officer.",values["Witnesses"] == 1);
             Toggle("Sounds","Anonymous gunshots","Each person who only hears a burst has a 50% chance to report the location.");
             Range("Hearing","Hearing range","",10,120,5,65," m",values["Sounds"] == 1);
+            Toggle("Defense","Officer self-defense","Officers can engage an armed threat before their backup call goes through.",values["Witnesses"] == 1 || Read("Radio",1,0,1) == 1);
             Toggle("Radio","Police radio delay","Officers need time to call for backup.");
             Toggle("Cars","Vehicle identification","Officers must finish reporting your car for police to remember it.");
             Range("Delay","Time to report","Shared by radio calls and vehicle sightings.",1,15,1,5," s",
@@ -217,10 +218,11 @@ internal sealed class Configurator
             Range("Alone","Resistance · 1–3 people","Chance an armed person resists when threatened.",0,100,5,10,"%",enabled);
             Range("Group","Resistance · 4 or more","Each armed person gets one chance per encounter.",0,100,5,50,"%",enabled);
         } else if (tab == 2) {
-            Toggle("Injuries","Persistent injuries","Light hits cause a fall. Critical hits trigger 5 seconds of panic before a blackout.");
+            Toggle("Injuries","Persistent injuries","Light hits cause a fall. A critical hit can cause a blackout after 5 seconds of panic.");
             bool enabled = values["Injuries"] == 1;
             Toggle("Shotgun","Shotgun limb loss","Shotgun hits can remove the part of the arm or leg struck.",true,enabled);
             Toggle("Neck","Neck wounds","A detected neck shot triggers a fixed 5 seconds of distress before death.",true,enabled);
+            Range("Blackout","First critical hit","Chance of passing out after the first critical body or limb hit.",0,100,5,35,"%",enabled);
             Range("Fatality","Headshot fatality","",0,100,5,70,"%",enabled);
             Range("Unconscious","Time unconscious","",5,120,5,30," s",enabled);
             Toggle("Movement","Injured movement","One injured leg causes a limp. Two keep the NPC on the ground.",true,enabled);
@@ -236,7 +238,7 @@ internal sealed class Configurator
         }
     }
 
-    static readonly string[] Features = {"Witnesses", "Sounds", "Radio", "Cars", "Intervene", "Interviews",
+    static readonly string[] Features = {"Witnesses", "Sounds", "Radio", "Cars", "Intervene", "Interviews", "Defense",
         "Intimidation", "Injuries", "Superhero"};
     void DisableAll()
     {
@@ -305,7 +307,8 @@ internal sealed class Configurator
                 ui.tab = i;
                 ui.Display();
             }
-            if (ui.values.Count != 22 || ui.values["HeroKey"] != 0x71) throw new Exception("Missing setting");
+            if (ui.values.Count != 24 || ui.values["Blackout"] != 35 || ui.values["HeroKey"] != 0x71) throw new Exception("Missing setting");
+            ui.values["Blackout"] = 15;
             ui.values["Delay"] = 9;
             ui.values["HeroKey"] = 0x76;
             ui.Install();
@@ -313,7 +316,7 @@ internal sealed class Configurator
                 throw new Exception("Missing embedded plugin or runtime");
             File.WriteAllText(ui.At(Hook), "existing");
             ui.SelectFolder(path);
-            if (ui.values["Delay"] != 9 || ui.values["HeroKey"] != 0x76) throw new Exception("Settings reload failed");
+            if (ui.values["Blackout"] != 15 || ui.values["Delay"] != 9 || ui.values["HeroKey"] != 0x76) throw new Exception("Settings reload failed");
             ui.DisableAll();
             ui.Install();
             ui.SelectFolder(path);

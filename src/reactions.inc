@@ -16,13 +16,46 @@ inline void clearCollapse(Ped p, int hp) {
     if (ENTITY::GET_ENTITY_HEALTH(p) != hp) ENTITY::SET_ENTITY_HEALTH(p, hp, Ped{}, FALSE, FALSE);
 }
 
-inline void wound(Ped player, Ped p, Actor& a, int hp, const Settings& s, Time now, Hash weapon) {
+inline Hash damageBone(Ped p) {
+    alignas(16) uint64_t bone[2]{};
+    return PED::GET_PED_LAST_DAMAGE_BONE(p, reinterpret_cast<Any>(bone)) ? static_cast<Hash>(bone[0]) : 0;
+}
+
+// A hit can land on an ankle or a smaller foot bone. Verify its position
+// against the leg skeleton, with a distance bound to reject unrelated hits.
+inline Hit resolveHit(Ped p, Hash part) {
+    const auto hit = classify(part);
+    if (hit != Hit::Other || !part || part == tag("skel_root") ||
+        part == tag("skel_pelvis") || part == tag("skel_spine3")) return hit;
+    const auto index = ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME(p, static_cast<int>(part));
+    if (index <= 0) return hit;
+    const auto point = ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE(p, index);
+    if (point.x == 0.f && point.y == 0.f && point.z == 0.f) return hit;
+    constexpr Hash parts[]{tag("skel_l_foot"), tag("skel_r_foot"),
+                           tag("skel_l_calf"), tag("skel_r_calf"),
+                           tag("skel_l_toe0"), tag("skel_r_toe0")};
+    Hit result = hit;
+    float nearest = .17f * .17f;
+    for (size_t j = 0; j < std::size(parts); ++j) {
+        const int ref = ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME(p, static_cast<int>(parts[j]));
+        if (ref <= 0) continue;
+        const float gap = distance2(point, ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE(p, ref));
+        if (gap < nearest) {
+            nearest = gap;
+            result = j % 2 ? Hit::RightLeg : Hit::LeftLeg;
+        }
+    }
+    return result;
+}
+
+inline void wound(Ped player, Ped p, Actor& a, int hp, const Settings& s, Time now, Hash weapon,
+                  Hash part = 0, int (*draw)() = roll) {
     auto& injury = a.injury;
     if (injury.neck) return;
-    alignas(16) uint64_t bone[2]{};
-    if (!PED::GET_PED_LAST_DAMAGE_BONE(p, reinterpret_cast<Any>(bone))) return;
-    const auto part = static_cast<Hash>(bone[0]);
-    const Hit hit = classify(part);
+    if (!part) part = damageBone(p);
+    if (!part) return;
+    a.lastBone = part;
+    const Hit hit = resolveHit(p, part);
     if (hit == Hit::Other && !weapon) return;
     const bool head = hit == Hit::Head;
     const bool down = hp <= 0 || ENTITY::IS_ENTITY_DEAD(p);
@@ -34,7 +67,7 @@ inline void wound(Ped player, Ped p, Actor& a, int hp, const Settings& s, Time n
     }
     const bool neck = hit == Hit::Neck;
     if (neck && (!s.neck || !weapon)) return;
-    if (head && roll() < s.fatality) {
+    if (head && draw() < s.fatality) {
         if (!down) ENTITY::SET_ENTITY_HEALTH(p, 0, Ped{}, FALSE, FALSE);
         return;
     }
@@ -45,6 +78,7 @@ inline void wound(Ped player, Ped p, Actor& a, int hp, const Settings& s, Time n
         ENTITY::SET_ENTITY_HEALTH(p, hp, Ped{}, FALSE, FALSE);
         if (!living(p)) return;
     }
+    if (a.disarmed) a.finishHoldUp(p);
     a.yielded = a.threatened = false;
     a.lastAim = a.nextSurrender = 0;
     a.nextFlee = now;
@@ -69,40 +103,31 @@ inline void wound(Ped player, Ped p, Actor& a, int hp, const Settings& s, Time n
     const bool critical = hp <= 30 || a.health - hp >= 40 || (ko && !a.knocked);
     a.knocked = ko;
     const bool reacting = injury.panicUntil || injury.wake;
-    injury.mark(hit, critical, now, s.unconscious, hp, injury.hits >= 3 ? roll() : 99);
+    const bool bothBefore = injury.grounded(s);
+    const int chance = critical && !reacting && !injury.firstCriticalSeen && !head ? draw() : 99;
+    injury.mark(hit, critical, now, s.unconscious, hp, injury.hits >= 3 ? draw() : 99, chance, s.blackout);
+    const bool both = injury.grounded(s);
+    if (both && !bothBefore) {
+        a.nextFloor = a.nextFall = 0;
+        logLine("GTA VI Realism: both leg sides recorded. Blocking standing recovery.");
+    }
     if (reacting) return;
     if (injury.wake) {
         pain(p, s);
-        knockedOut(p, a);
+        if (!both) knockedOut(p, a);
     } else if (injury.panicUntil) {
-        a.leaveFloor(p);
-        clearCollapse(p, hp);
         unarm(p);
-        if (PED::IS_PED_ON_FOOT(p) && !(s.movement && injury.legs() == 2))
+        // Keep an existing hit reaction. Standing cower and revive tasks
+        // were snapping downed actors upright in the middle of a fall.
+        if (!both && !a.floor && !PED::IS_PED_RAGDOLL(p) && PED::IS_PED_ON_FOOT(p)) {
+            if (ko) clearCollapse(p, hp);
             TASK::TASK_COWER(p, 5000, player, 0);
+        }
         a.nextGasp = 0;
     } else {
         pain(p, s);
         a.nextFloor = 0;
     }
-}
-
-// Request an injured ground state. Never queue a standing flee, hands-up
-// or cower task while both legs are disabled.
-inline void grounded(Ped p, Actor& a, Time now, bool lasting) {
-    if (now < a.nextFloor) return;
-    a.nextFloor = now + 750;
-    if (!PED::IS_PED_ON_FOOT(p) && !PED::IS_PED_RAGDOLL(p)) return;
-    if (!a.floor) TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
-    if (nativeExists(0xD4284D0DB6C62766ull)) {
-        if (nativeExists(0x3AF3ADE13DC2D490ull)) vh::invoke<void>(0x3AF3ADE13DC2D490ull, p, FALSE);
-        vh::invoke<void>(0xD4284D0DB6C62766ull, p, 5);
-        if (lasting && nativeExists(0xF7BC525D02CEA2CFull))
-            vh::invoke<void>(0xF7BC525D02CEA2CFull, p, 3600.f);
-        a.floor = true;
-    } else TASK::TASK_STAND_STILL(p, 900);
-    PED::_FAKE_SET_PED_LOCO_INJURED(p, TRUE, 1.f);
-    a.slowed = true;
 }
 
 inline void restrictArms(Ped player, Ped p, Actor& a, Time now) {
@@ -175,25 +200,38 @@ inline void updateInjury(Ped player, Ped p, Actor& a, Time now, const Settings& 
         }
     }
     const bool arms = injury.arms() && s.arms;
-    const bool crawl = s.movement && injury.legs() == 2;
+    const bool crawl = injury.grounded(s);
+    const bool panicDone = injury.panicUntil && now >= injury.panicUntil;
     if (injury.collapse(now, s.unconscious)) {
-        knockedOut(p, a);
-        return;
+        if (!crawl) knockedOut(p, a);
+        else {
+            if (a.crawlActive) TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
+            a.crawlActive = false;
+            a.crawlTried = false;
+            a.nextFloor = 0;
+        }
+    } else if (panicDone && !crawl) {
+        a.leaveFloor(p);
+        a.nextFlee = now;
     }
     if (injury.awaken(now)) {
-        clearCollapse(p, ENTITY::GET_ENTITY_HEALTH(p));
+        if (!crawl && !PED::IS_PED_RAGDOLL(p)) clearCollapse(p, ENTITY::GET_ENTITY_HEALTH(p));
         pain(p, s);
         a.recovered = true;
         a.yielded = a.threatened = false;
         a.lastAim = a.nextSurrender = 0;
         a.nextFlee = a.nextFloor = 0;
     }
-    if (injury.wake) return;
+    if (injury.wake) {
+        if (crawl) grounded(p, a, now, true);
+        return;
+    }
     if (arms && !injury.neck) restrictArms(player, p, a, now);
     if (injury.neck || injury.panicUntil) {
         const float d2 = distance2(pos(p), pos(player));
-        a.closePose = (arms || injury.neck) && d2 < 625.f;
-        a.subtitle = injury.panicUntil && injury.panicUntil - now <= 1700 && d2 <= 100.f;
+        a.closePose = (arms || injury.neck) && !crawl && d2 < 625.f &&
+                      !PED::IS_PED_RAGDOLL(p) && !TASK::IS_PED_GETTING_UP(p);
+        a.subtitle = injury.willCollapse && injury.panicUntil && injury.panicUntil - now <= 1700 && d2 <= 100.f;
         if (now >= a.nextGasp) {
             pain(p, s);
             if (injury.neck && s.pain && d2 <= 144.f) breath::gasp();
@@ -204,10 +242,7 @@ inline void updateInjury(Ped player, Ped p, Actor& a, Time now, const Settings& 
     }
     if (injury.downUntil && now >= injury.downUntil) {
         injury.downUntil = 0;
-        if (!crawl && a.floor) {
-            a.leaveFloor(p);
-            clearCollapse(p, ENTITY::GET_ENTITY_HEALTH(p));
-        }
+        if (!crawl) a.leaveFloor(p);
         if (!s.movement && a.slowed) {
             PED::_FAKE_SET_PED_LOCO_INJURED(p, FALSE, 0.f);
             a.slowed = false;
@@ -220,21 +255,22 @@ inline void updateInjury(Ped player, Ped p, Actor& a, Time now, const Settings& 
         a.threatened = a.yielded = threatened;
         return;
     }
-    if (arms) a.closePose = distance2(pos(p), pos(player)) <= 625.f && PED::IS_PED_ON_FOOT(p);
+    if (arms) a.closePose = distance2(pos(p), pos(player)) <= 625.f && PED::IS_PED_ON_FOOT(p) &&
+                            !PED::IS_PED_RAGDOLL(p) && !TASK::IS_PED_GETTING_UP(p);
     if (s.movement && PED::IS_PED_ON_FOOT(p)) {
         PED::_FAKE_SET_PED_LOCO_INJURED(p, TRUE, injury.limp());
         PED::SET_PED_MOVE_RATE_OVERRIDE(p, injury.rate());
         a.slowed = true;
     }
+    if (a.police && injury.canFight(s)) return;
     // Let an aimed weapon interrupt flight after a knockout. A renewed
     // threat never rerolls the ordinary group's resistance chance.
     if (a.recovered && s.intimidation && aimed && PED::IS_PED_ON_FOOT(p)) {
-        if (!a.threatened || now >= a.nextSurrender) {
-            if (!a.threatened && PED::IS_PED_FLEEING(p)) TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
+        if (!a.threatened) {
+            if (PED::IS_PED_FLEEING(p)) TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
             unarm(p);
             if (injury.arms() && s.arms) TASK::TASK_COWER(p, 1500, player, 0);
             else TASK::TASK_HANDS_UP(p, 1500, player, -1, 0);
-            a.nextSurrender = now + 1100;
         }
         a.yielded = a.threatened = true;
         return;
@@ -245,7 +281,7 @@ inline void updateInjury(Ped player, Ped p, Actor& a, Time now, const Settings& 
         a.nextSurrender = 0;
     }
     if (now >= a.nextFlee && !a.yielded && injury.hurt()) {
-        if (!PED::IS_PED_FLEEING(p) && PED::IS_PED_ON_FOOT(p))
+        if (!PED::IS_PED_RAGDOLL(p) && !TASK::IS_PED_GETTING_UP(p) && !PED::IS_PED_FLEEING(p) && PED::IS_PED_ON_FOOT(p))
             TASK::TASK_FLEE_PED(p, player, 0, 0);
         a.nextFlee = now + 4500;
     }
